@@ -5,7 +5,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { google } from 'googleapis';
 import * as ExcelJS from 'exceljs';
-import { IAccount, AccountParser, CryptoService, UsernameNormalizer } from '@arms/shared';
+import { IAccount, AccountParser, CryptoService, UsernameNormalizer, extractCellText } from '@arms/shared';
 import { AuditService } from '../audit/audit.service.js';
 import { BackupService } from '../backup/backup.service.js';
 
@@ -67,13 +67,32 @@ export class TikTokDriveService {
     this.initOAuthClient();
   }
 
+  private resolveOAuthPaths() {
+    const rootDir = path.resolve(process.cwd(), process.cwd().endsWith('api') ? '../..' : '.');
+    const credDir = fs.existsSync(path.join(rootDir, 'config', 'credentials'))
+      ? path.join(rootDir, 'config', 'credentials')
+      : rootDir;
+    const searchDirs = credDir !== rootDir ? [credDir, rootDir] : [rootDir];
+    let credPath = path.join(credDir, 'google_credentials.json');
+    for (const dir of searchDirs) {
+      if (!fs.existsSync(dir)) continue;
+      const found = fs.readdirSync(dir).find(f => f.startsWith('client_secret_') && f.endsWith('.json'));
+      if (found) {
+        credPath = path.join(dir, found);
+        break;
+      }
+    }
+    const tokenPath = fs.existsSync(path.join(credDir, 'google_token.json'))
+      ? path.join(credDir, 'google_token.json')
+      : fs.existsSync(path.join(rootDir, 'google_token.json'))
+        ? path.join(rootDir, 'google_token.json')
+        : path.join(credDir, 'google_token.json');
+    return { credPath, tokenPath };
+  }
+
   private initOAuthClient() {
     try {
-      const rootDir = path.resolve(process.cwd(), process.cwd().endsWith('api') ? '../..' : '.');
-      const files = fs.readdirSync(rootDir);
-      const credFile = files.find(f => f.startsWith('client_secret_') && f.endsWith('.json')) || 'google_credentials.json';
-      const credPath = path.join(rootDir, credFile);
-      const tokenPath = path.join(rootDir, 'google_token.json');
+      const { credPath, tokenPath } = this.resolveOAuthPaths();
 
       if (fs.existsSync(credPath)) {
         const creds = JSON.parse(fs.readFileSync(credPath, 'utf8'));
@@ -86,12 +105,12 @@ export class TikTokDriveService {
           );
 
           if (fs.existsSync(tokenPath)) {
-            const tokens = JSON.parse(fs.readFileSync(tokenPath, 'utf8'));
-            this.oauth2Client.setCredentials(tokens);
+            let currentTokens = JSON.parse(fs.readFileSync(tokenPath, 'utf8'));
+            this.oauth2Client.setCredentials(currentTokens);
 
             this.oauth2Client.on('tokens', (newTokens: any) => {
-              const merged = { ...tokens, ...newTokens };
-              fs.writeFileSync(tokenPath, JSON.stringify(merged, null, 2), 'utf8');
+              currentTokens = { ...currentTokens, ...newTokens };
+              fs.writeFileSync(tokenPath, JSON.stringify(currentTokens, null, 2), 'utf8');
             });
             this.logger.log('TikTok Drive Ingress OAuth2 ready.');
           }
@@ -103,8 +122,7 @@ export class TikTokDriveService {
   }
 
   async getStatus() {
-    const rootDir = path.resolve(process.cwd(), process.cwd().endsWith('api') ? '../..' : '.');
-    const tokenPath = path.join(rootDir, 'google_token.json');
+    const { tokenPath } = this.resolveOAuthPaths();
     const hasToken = fs.existsSync(tokenPath);
 
     return {
@@ -182,19 +200,14 @@ export class TikTokDriveService {
       pageToken = res.data.nextPageToken;
     } while (pageToken);
 
-    // Strict TikTok filter
-    const isTikTokFile = (name: string) => {
-      const n = (name || '').toLowerCase();
-      return n.includes('tiktok') || n.includes('700 acc') || n.includes('farm') || n.includes('boxphone') || n.startsWith('tt_');
-    };
-
+    // Quét tất cả workbook hợp lệ (trừ file ẩn/temp) để không bỏ sót tab TikTok nằm trong workbook đa nền tảng
+    // (VD: "SHOPI 20-12" chứa các tab "tong accc tiktok", "AC TIKTOK BAN", hoặc "gửi chị phương" chứa cookie ttwid=/odin_tt=)
     const targetFiles = allFiles
-      .filter(f => !f.name?.startsWith('~') && !f.name?.startsWith('.'))
-      .filter(f => isTikTokFile(f.name));
+      .filter(f => !f.name?.startsWith('~') && !f.name?.startsWith('.'));
 
     this.progress.files_total = targetFiles.length;
     this.progress.stage = 'PARSING_TIKTOK_DATA';
-    this.pushLog(`[${new Date().toLocaleTimeString()}] 📂 Tìm thấy ${targetFiles.length} file tài nguyên TikTok hợp lệ trên Drive.`);
+    this.pushLog(`[${new Date().toLocaleTimeString()}] 📂 Tìm thấy ${targetFiles.length} bảng tính trên Drive (sẽ lọc chính xác tab & dòng TikTok theo Cookie/Tên Tab/Tên File).`);
 
     await this.auditService.record({
       action: 'TIKTOK_INGRESS_STARTED',
@@ -250,7 +263,39 @@ export class TikTokDriveService {
     });
   }
 
-  private async processTikTokFile(drive: any, file: any) {
+  private async getFileTabsHybrid(drive: any, file: any): Promise<Array<{ sheetName: string; rows: any[][] }>> {
+    const sheetsApi = google.sheets({ version: 'v4', auth: this.oauth2Client });
+
+    if (file.mimeType === 'application/vnd.google-apps.spreadsheet') {
+      try {
+        const ssMeta = await sheetsApi.spreadsheets.get({
+          spreadsheetId: file.id,
+          fields: 'sheets(properties(title))'
+        });
+        const sheetTitles = (ssMeta.data.sheets || []).map((s: any) => s.properties.title);
+        if (sheetTitles.length === 0) return [];
+
+        const safeRanges = sheetTitles.map((t: string) => `'${t.replace(/'/g, "''")}'!A1:Z50000`);
+        const batchData = await sheetsApi.spreadsheets.values.batchGet({
+          spreadsheetId: file.id,
+          ranges: safeRanges
+        });
+
+        const valueRanges = batchData.data.valueRanges || [];
+        const tabs: Array<{ sheetName: string; rows: any[][] }> = [];
+        valueRanges.forEach((vr: any, idx: number) => {
+          const tabTitle = sheetTitles[idx] || `Sheet${idx + 1}`;
+          const rows = vr.values || [];
+          if (rows.length > 0) {
+            tabs.push({ sheetName: tabTitle, rows });
+          }
+        });
+        return tabs;
+      } catch {
+        this.logger.warn(`Sheets API batchGet failed for ${file.name}, falling back to Drive export stream...`);
+      }
+    }
+
     let stream: any;
     if (file.mimeType === 'application/vnd.google-apps.spreadsheet') {
       const res = await drive.files.export(
@@ -272,33 +317,61 @@ export class TikTokDriveService {
     const workbook = new ExcelJS.Workbook();
     await workbook.xlsx.read(stream);
 
+    const tabs: Array<{ sheetName: string; rows: any[][] }> = [];
     for (const worksheet of workbook.worksheets) {
-      const tabName = worksheet.name;
+      const rows: any[][] = [];
+      worksheet.eachRow({ includeEmpty: false }, (row) => {
+        const rowArray: string[] = [];
+        row.eachCell({ includeEmpty: true }, (c) => {
+          rowArray.push(extractCellText(c.value));
+        });
+        if (rowArray.some(v => v.length > 0)) {
+          rows.push(rowArray);
+        }
+      });
+      if (rows.length > 0) {
+        tabs.push({ sheetName: worksheet.name, rows });
+      }
+    }
+    return tabs;
+  }
+
+  private async processTikTokFile(drive: any, file: any) {
+    const tabsPayload = await this.getFileTabsHybrid(drive, file);
+
+    for (const tab of tabsPayload) {
+      const tabName = tab.sheetName;
+      const sheetClass = AccountParser.classifySheet(file.name || '', tabName, tab.rows);
+
+      // Bỏ qua sheet rác (Proxy/Order) và sheet không phải TikTok (trừ khi bên trong có dòng mang cookie TikTok)
+      if (sheetClass.is_non_account_sheet) continue;
+      if (sheetClass.platform !== 'TIKTOK' && (sheetClass.cookie_votes?.TIKTOK || 0) === 0) {
+        continue;
+      }
+
       this.progress.current_tab = tabName;
       this.progress.tabs_processed++;
 
       const bulkOps: any[] = [];
 
-      worksheet.eachRow((row, rIdx) => {
-        if (rIdx === 1 && String(row.getCell(1).value || '').toUpperCase().includes('STT')) return;
+      tab.rows.forEach((rowArray, rIdx) => {
+        if (
+          rIdx === 0 &&
+          rowArray.some((c: string) =>
+            /username|tài khoản|tai khoan|thông tin acc|thong tin acc|password|mật khẩu|\bstt\b/i.test(String(c || ''))
+          )
+        ) {
+          return;
+        }
 
-        const rowArray: string[] = [];
-        row.eachCell({ includeEmpty: true }, (c) => {
-          let val: any = c.value;
-          if (val && typeof val === 'object') {
-            val = val.text || val.result || JSON.stringify(val);
-          }
-          rowArray.push(val !== undefined && val !== null ? String(val).trim() : '');
-        });
-
-        // Parse specifically as TikTok — truyền default_platform bắt buộc
-        const parsed = AccountParser.parseRow(rowArray, rIdx, {
+        // Để parser nhận diện chuẩn theo Cookie độc quyền -> Tên Tab -> Tên File (chống kéo nhầm dòng Shopee có SPC_F=)
+        const parsed = AccountParser.parseRow(rowArray, rIdx + 1, {
           source_file: file.name,
           source_tab: tabName,
-          default_platform: 'TIKTOK'
+          default_platform: 'AUTO'
         });
 
-        if (!parsed.is_valid || !parsed.username) return;
+        if (!parsed.is_valid || !parsed.username || parsed.platform !== 'TIKTOK') return;
 
         this.progress.accounts_found++;
         if (parsed.cookie) this.progress.accounts_with_cookie++;
@@ -318,7 +391,7 @@ export class TikTokDriveService {
         const setFields: any = {
           username: parsed.username,
           username_normalized: parsed.username_normalized,
-          platform: 'TIKTOK', // Đảm bảo luôn gán chuẩn TIKTOK
+          platform: 'TIKTOK',
           'metadata.source_file': file.name,
           'metadata.source_sheet': tabName,
           'metadata.source_url': file.webViewLink || (file.id ? `https://docs.google.com/spreadsheets/d/${file.id}/edit` : undefined),
@@ -341,19 +414,30 @@ export class TikTokDriveService {
         if (parsed.custom_metadata?.coins) setFields.coins = parsed.custom_metadata.coins;
         if (parsed.email) setFields.email = parsed.email;
         if (email_password_enc) setFields.email_password_enc = email_password_enc;
-        if (parsed.custom_metadata) setFields.custom_metadata = parsed.custom_metadata;
+        if (parsed.recovery_email) setFields.recovery_email = parsed.recovery_email;
+
+        // Merge dotted keys để không xóa mất custom_metadata.mail_oauth2 / check_response
+        if (parsed.custom_metadata && typeof parsed.custom_metadata === 'object') {
+          for (const [k, v] of Object.entries(parsed.custom_metadata)) {
+            if (v !== undefined && v !== null && k !== 'mail_oauth2' && k !== 'check_response') {
+              setFields[`custom_metadata.${k}`] = v;
+            }
+          }
+        }
+
         setFields.raw = {
           row_number: rIdx + 1,
           values: rowArray,
           raw_text: rowArray.filter((c: any) => c !== undefined && c !== null && String(c).trim() !== '').join(' | ')
         };
 
-        // Upsert theo khóa định danh kép: { platform: 'TIKTOK', username_normalized }
+        // Upsert theo khóa định danh kép + CHỐNG BÁN TRÙNG TUYỆT ĐỐI (Rule 14)
         bulkOps.push({
           updateOne: {
             filter: {
               platform: 'TIKTOK',
-              username_normalized: parsed.username_normalized
+              username_normalized: parsed.username_normalized,
+              status: { $nin: ['SOLD', 'USED'] }
             },
             update: {
               $set: setFields,
@@ -362,6 +446,8 @@ export class TikTokDriveService {
               },
               $setOnInsert: {
                 status: 'AVAILABLE',
+                data_layer: 'CORE',
+                'metadata.first_scan_at': new Date(),
                 createdAt: new Date(),
                 history: [{
                   action: 'TIKTOK_DRIVE_INGRESS',
@@ -386,10 +472,13 @@ export class TikTokDriveService {
         } catch (bulkErr: any) {
           const inserted = bulkErr.result?.nUpserted || bulkErr.result?.upsertedCount || 0;
           const modified = bulkErr.result?.nModified || bulkErr.result?.modifiedCount || 0;
+          const writeErrors = bulkErr.writeErrors || [];
+          const protectedSkipped = writeErrors.filter((e: any) => e.code === 11000).length;
+          const realErrors = Math.max(0, writeErrors.length - protectedSkipped);
           this.progress.accounts_inserted += inserted;
           this.progress.accounts_updated += modified;
           this.pushLog(
-            `[${new Date().toLocaleTimeString()}]   ⚠️ Tab "${tabName}": +${inserted} mới, +${modified} cập nhật, ${bulkErr.writeErrors?.length || 1} dòng lỗi format.`
+            `[${new Date().toLocaleTimeString()}]   ↳ Tab "${tabName}": +${inserted} mới, +${modified} cập nhật, 🛡️ bảo vệ ${protectedSkipped} SOLD/USED${realErrors > 0 ? `, ⚠️ ${realErrors} lỗi` : ''}.`
           );
         }
       }

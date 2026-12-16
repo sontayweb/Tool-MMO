@@ -38,25 +38,13 @@ export const TopBar: React.FC<TopBarProps> = ({
       case 'ingress':
         return { title: 'Trung Tâm Điều Hành Kéo Dữ Liệu Google Drive', desc: 'Quản lý tập trung kéo data Sheets & Excel từ Google Drive về Kho DWH' };
       case 'import':
-        return { title: 'Nhập Kho Offline & File', desc: 'Tải lên tệp TXT/Excel trực tiếp từ máy tính' };
+        return { title: 'Nhập File Offline & Kho .TXT', desc: 'Tải lên tệp TXT/Excel hoặc nạp nhanh kho .txt nội bộ' };
       case 'lookup':
-        return { title: 'Tra Cứu Nhanh Danh Sách', desc: 'Dán danh sách username để kiểm tra trạng thái tức thì' };
-      case 'exports':
-        return { title: 'Trung Tâm Xuất Dữ Liệu', desc: 'Tạo lệnh trích xuất tài khoản theo định dạng TXT / Excel' };
-      case 'farm':
-        return { title: 'Trung Tâm Dàn Máy Boxphone', desc: 'Quản lý tài khoản theo từng máy nuôi và đẩy sang Antidetect Browser' };
-      case 'crm':
-        return { title: 'Kế Toán Doanh Thu & Khách Hàng', desc: 'Quản lý giao dịch, công nợ và tự động hóa bảo hành' };
+        return { title: 'Tra Cứu Nhanh Danh Sách', desc: 'Dán danh sách username/email/SĐT để kiểm tra tồn kho tức thì' };
       case 'backups':
         return { title: 'Sao Lưu & Khắc Phục Sự Cố', desc: 'Tạo bản snapshot MongoDB và phục hồi dữ liệu 1-click' };
-      case 'apikeys':
-        return { title: 'Cổng Kết Nối Tool API', desc: 'Tạo khóa Service Key cho tool Python, C#, Node.js' };
-      case 'teams':
-        return { title: 'Quản Lý Đội Nhóm & Phân Quyền', desc: 'Phân quyền nhân viên và cô lập dữ liệu theo từng nhóm' };
       case 'sanitation':
         return { title: 'Trung Tâm Cứu Hộ & Dọn Dẹp Dữ Liệu', desc: 'Phát hiện bất thường vi phạm Domain Rules, cứu hộ lệch cột và làm sạch kho dữ liệu' };
-      case 'systemlogs':
-        return { title: 'Trung Tâm Nhật Ký Tập Trung', desc: 'Luồng log trực tiếp giám sát Ingress và tác vụ quản trị' };
       default:
         return { title: 'ARMS Data Warehouse', desc: 'Hệ thống Quản lý Tài nguyên Tài khoản' };
     }

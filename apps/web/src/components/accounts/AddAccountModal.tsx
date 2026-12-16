@@ -15,7 +15,8 @@ import {
   Music2,
   RefreshCw,
   KeyRound,
-  Lock
+  Lock,
+  Globe
 } from 'lucide-react';
 
 interface AddAccountModalProps {
@@ -31,7 +32,7 @@ export const AddAccountModal: React.FC<AddAccountModalProps> = ({
   onSuccess,
   showToast
 }) => {
-  const [platform, setPlatform] = useState<'SHOPEE' | 'TIKTOK'>('SHOPEE');
+  const [platform, setPlatform] = useState<'SHOPEE' | 'TIKTOK' | 'FACEBOOK' | 'MAIL'>('SHOPEE');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [email, setEmail] = useState('');
@@ -96,39 +97,34 @@ export const AddAccountModal: React.FC<AddAccountModalProps> = ({
           </div>
           <div>
             <h3 className="text-base font-bold text-title">Thêm Tài Khoản Mới Vào Kho</h3>
-            <p className="text-xs text-desc">Nhập lẻ thông tin tài khoản Shopee hoặc TikTok vào hệ thống lưu trữ.</p>
+            <p className="text-xs text-desc">Nhập lẻ thông tin tài khoản Shopee, TikTok, Facebook hoặc Mail vào hệ thống lưu trữ.</p>
           </div>
         </div>
 
         {/* Platform selection */}
         <div className="space-y-1.5 text-xs">
           <label className="block font-semibold text-desc">Chọn Nền Tảng</label>
-          <div className="grid grid-cols-2 gap-3">
-            <button
-              type="button"
-              onClick={() => setPlatform('SHOPEE')}
-              className={`p-3 rounded-xl border font-bold flex items-center justify-center gap-2 transition-all ${
-                platform === 'SHOPEE'
-                  ? 'bg-orange-500/15 border-orange-500/40 text-orange-400 shadow-md'
-                  : 'border-[var(--border-subtle)] text-desc hover:text-title bg-white/[0.02]'
-              }`}
-            >
-              <ShoppingBag className="w-4 h-4 text-orange-400" />
-              <span>SHOPEE</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setPlatform('TIKTOK')}
-              className={`p-3 rounded-xl border font-bold flex items-center justify-center gap-2 transition-all ${
-                platform === 'TIKTOK'
-                  ? 'bg-cyan-500/15 border-cyan-500/40 text-cyan-400 shadow-md'
-                  : 'border-[var(--border-subtle)] text-desc hover:text-title bg-white/[0.02]'
-              }`}
-            >
-              <Music2 className="w-4 h-4 text-cyan-400" />
-              <span>TIKTOK</span>
-            </button>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            {([
+              { id: 'SHOPEE', label: 'SHOPEE', activeCls: 'bg-orange-500/15 border-orange-500/40 text-orange-400 shadow-md', icon: <ShoppingBag className="w-4 h-4 text-orange-400" /> },
+              { id: 'TIKTOK', label: 'TIKTOK', activeCls: 'bg-cyan-500/15 border-cyan-500/40 text-cyan-400 shadow-md', icon: <Music2 className="w-4 h-4 text-cyan-400" /> },
+              { id: 'FACEBOOK', label: 'FACEBOOK', activeCls: 'bg-blue-500/15 border-blue-500/40 text-blue-400 shadow-md', icon: <Globe className="w-4 h-4 text-blue-400" /> },
+              { id: 'MAIL', label: 'MAIL', activeCls: 'bg-emerald-500/15 border-emerald-500/40 text-emerald-400 shadow-md', icon: <Mail className="w-4 h-4 text-emerald-400" /> },
+            ] as const).map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setPlatform(item.id)}
+                className={`p-2.5 rounded-xl border font-bold flex items-center justify-center gap-1.5 transition-all ${
+                  platform === item.id
+                    ? item.activeCls
+                    : 'border-[var(--border-subtle)] text-desc hover:text-title bg-white/[0.02]'
+                }`}
+              >
+                {item.icon}
+                <span>{item.label}</span>
+              </button>
+            ))}
           </div>
         </div>
 

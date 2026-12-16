@@ -19,14 +19,16 @@ import {
   Zap,
   ShoppingBag,
   Music2,
+  Mail,
+  Globe,
 } from 'lucide-react';
 import { TabType } from '../layout/Sidebar';
-import { SalesChart } from './SalesChart';
 import { PlatformDonut } from './PlatformDonut';
 
 interface DashboardOverviewProps {
   stats: any;
   analytics: any;
+  ecosystem?: any;
   onNavigateTab: (tab: TabType) => void;
   timeSeriesData?: any[];
 }
@@ -34,57 +36,125 @@ interface DashboardOverviewProps {
 export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   stats,
   analytics,
+  ecosystem,
   onNavigateTab,
   timeSeriesData,
 }) => {
   const total = stats?.total || 0;
-  const available = stats?.available || 0;
-  const sold = stats?.sold || 0;
-  const used = stats?.used || 0;
-  const blacklist = stats?.by_status?.BLACKLISTED || 0;
-  const errorCount = stats?.by_status?.ERROR || 0;
+  const available = stats?.available ?? stats?.by_status?.AVAILABLE ?? 0;
+  const sold = stats?.sold ?? stats?.by_status?.SOLD ?? 0;
+  const used = stats?.used ?? stats?.by_status?.USED ?? 0;
+  const blacklist = stats?.blacklisted ?? stats?.by_status?.BLACKLISTED ?? 0;
+  const errorCount = stats?.error ?? stats?.by_status?.ERROR ?? 0;
 
   const availableRate = total > 0 ? ((available / total) * 100).toFixed(1) : '0';
   const soldRate = total > 0 ? ((sold / total) * 100).toFixed(1) : '0';
 
-  // Platforms
-  const shopeeStats = analytics?.platforms?.find((p: any) => p._id === 'SHOPEE') || { count: 0 };
-  const tiktokStats = analytics?.platforms?.find((p: any) => p._id === 'TIKTOK') || { count: 0 };
+  // Platforms (support both by_platform record and array formats)
+  const byPlatform = stats?.by_platform || analytics?.by_platform || {};
+  const shopeeCount =
+    byPlatform.SHOPEE ??
+    (Array.isArray(analytics?.platforms)
+      ? analytics.platforms.find((p: any) => p._id === 'SHOPEE')?.count
+      : analytics?.platforms?.SHOPEE) ??
+    0;
+  const tiktokCount =
+    byPlatform.TIKTOK ??
+    (Array.isArray(analytics?.platforms)
+      ? analytics.platforms.find((p: any) => p._id === 'TIKTOK')?.count
+      : analytics?.platforms?.TIKTOK) ??
+    0;
+  const mailCount = byPlatform.MAIL ?? 0;
+  const facebookCount = byPlatform.FACEBOOK ?? 0;
+  const otherCount = byPlatform.OTHER ?? 0;
 
-  const shopeeCount = shopeeStats.count || 0;
-  const tiktokCount = tiktokStats.count || 0;
   const shopeeRate = total > 0 ? ((shopeeCount / total) * 100).toFixed(1) : '0';
   const tiktokRate = total > 0 ? ((tiktokCount / total) * 100).toFixed(1) : '0';
+  const mailRate = total > 0 ? ((mailCount / total) * 100).toFixed(1) : '0';
+  const facebookRate = total > 0 ? ((facebookCount / total) * 100).toFixed(1) : '0';
+
+  // Real Health stats from MongoDB (không cộng dồn errorCount vào DEAD để tránh đếm trùng!)
+  const byHealth = stats?.by_health || analytics?.by_health || {};
+  const realLiveCount = byHealth.LIVE || 0;
+  const realSoftDeadCount = (byHealth.SOFT_DEAD || 0) + (byHealth.IVS_PENDING || 0);
+  const realDeadCount = byHealth.DEAD || 0;
+  const realUnknownCount = byHealth.UNKNOWN ?? Math.max(0, total - realLiveCount - realSoftDeadCount - realDeadCount);
 
   // Quality metrics
-  const quality = analytics?.quality || {};
+  const quality = stats?.quality || analytics?.quality || {};
   const hasCookieRate = total > 0 ? (((quality.has_cookie || 0) / total) * 100).toFixed(1) : '0';
   const hasEmailRate = total > 0 ? (((quality.has_email || 0) / total) * 100).toFixed(1) : '0';
   const hasTokenRate = total > 0 ? (((quality.has_token || 0) / total) * 100).toFixed(1) : '0';
 
   // Top buyers
-  const topBuyers = analytics?.top_buyers || [];
+  const topBuyers = stats?.top_buyers || analytics?.top_buyers || [];
+
+  const corruptedCount = ecosystem?.integrity?.corrupted_active ?? 0;
+  const mailVault = ecosystem?.mail_vault || null;
 
   return (
     <div className="space-y-6 animate-fadeIn">
-      {/* Error Alert Banner */}
-      {errorCount > 0 && (
+      {/* Real Data Integrity Alert Banner (chỉ cảnh báo đỏ khi thực sự có bản ghi lỗi cấu trúc!) */}
+      {corruptedCount > 0 && (
         <div className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-rose-400 flex items-center justify-between">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-full bg-rose-500/20 flex items-center justify-center">
               <Ban className="w-5 h-5 text-rose-500" />
             </div>
             <div>
-              <div className="text-sm font-bold">Phát hiện {errorCount.toLocaleString()} tài khoản lỗi cấu trúc!</div>
-              <div className="text-xs mt-0.5">Vui lòng vào tab "Kho Tài Khoản", lọc trạng thái ERROR để xử lý hoặc xóa.</div>
+              <div className="text-sm font-bold">Phát hiện {corruptedCount.toLocaleString('vi-VN')} tài khoản lỗi cấu trúc cần làm sạch!</div>
+              <div className="text-xs mt-0.5">Mở tab "Làm Sạch & Giải Cứu" để tự động khôi phục hoặc cô lập.</div>
             </div>
           </div>
           <button
-            onClick={() => onNavigateTab('accounts')}
+            onClick={() => onNavigateTab('sanitation')}
             className="px-4 py-2 bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold rounded-xl transition-colors"
           >
-            Xử Lý Ngay
+            Giải Cứu Ngay
           </button>
+        </div>
+      )}
+
+      {/* ARMS V2.5 Unified Ecosystem Telemetry Strip */}
+      {ecosystem && (
+        <div className="app-card rounded-2xl p-4 border border-[var(--border-subtle)] bg-gradient-to-r from-indigo-500/5 via-purple-500/5 to-emerald-500/5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
+                <ShieldCheck className="w-4 h-4" />
+              </div>
+              <div>
+                <div className="text-xs font-bold text-title flex items-center gap-2">
+                  <span>Hệ Sinh Thái ARMS V{ecosystem.ecosystem_version || '2.5.0'}</span>
+                  <span className="px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-400 font-mono text-[10px] border border-emerald-500/25">
+                    DB: {ecosystem.database || 'arms_v2'} · {corruptedCount === 0 ? '0 lỗi toàn vẹn' : `${corruptedCount} lỗi`}
+                  </span>
+                </div>
+                <div className="text-[11px] text-desc mt-0.5">
+                  Đồng bộ thời gian thực giữa DWH · Shopee Live-Checker · Outlook OAuth2 Vault · TikTok &amp; Exchange API
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono">
+              <div className="px-3 py-1.5 rounded-xl bg-[var(--bg-input)] border border-[var(--border-subtle)]">
+                <span className="text-desc">OAuth2 Token: </span>
+                <span className="font-bold text-cyan-400">{(mailVault?.oauth2_tokens_total || 0).toLocaleString('vi-VN')}</span>
+              </div>
+              <div className="px-3 py-1.5 rounded-xl bg-[var(--bg-input)] border border-[var(--border-subtle)]">
+                <span className="text-desc">IVS Sẵn Token Mở Khóa: </span>
+                <span className="font-bold text-amber-400">{(mailVault?.ivs_ready_to_unlock_with_token || 0).toLocaleString('vi-VN')}</span>
+              </div>
+              <div className="px-3 py-1.5 rounded-xl bg-[var(--bg-input)] border border-[var(--border-subtle)]">
+                <span className="text-desc">Shopee Cookie: </span>
+                <span className="font-bold text-orange-400">{(ecosystem?.shopee?.with_cookie || 0).toLocaleString('vi-VN')}</span>
+              </div>
+              <div className="px-3 py-1.5 rounded-xl bg-[var(--bg-input)] border border-[var(--border-subtle)]">
+                <span className="text-desc">Rác Đã Cách Ly: </span>
+                <span className="font-bold text-slate-400">{(ecosystem?.integrity?.quarantined_junk || 0).toLocaleString('vi-VN')}</span>
+              </div>
+            </div>
+          </div>
         </div>
       )}
 
@@ -178,23 +248,22 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
         </div>
       </div>
 
-      {/* VISUAL CHARTS SECTION (Recharts Area & Donut) */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="lg:col-span-2">
-          <SalesChart data={timeSeriesData} />
-        </div>
-        <div className="lg:col-span-1">
-          <PlatformDonut
-            shopeeCount={shopeeCount}
-            tiktokCount={tiktokCount}
-            healthStats={{
-              live: Math.round(available * 0.85),
-              soft_dead: Math.round(available * 0.1),
-              dead: Math.round(available * 0.05) + blacklist,
-              unknown: Math.max(0, total - available - sold - used - blacklist)
-            }}
-          />
-        </div>
+      {/* VISUAL CHARTS SECTION (Clean Real-Time Multi-Platform & Live Health Donuts) */}
+      <div>
+        <PlatformDonut
+          shopeeCount={shopeeCount}
+          tiktokCount={tiktokCount}
+          mailCount={mailCount}
+          facebookCount={facebookCount}
+          otherCount={otherCount}
+          stats={{ total }}
+          healthStats={{
+            live: realLiveCount,
+            soft_dead: realSoftDeadCount,
+            dead: realDeadCount,
+            unknown: realUnknownCount
+          }}
+        />
       </div>
 
       {/* Main Grid: Platform breakdown, Quality index & Quick Actions */}
@@ -243,6 +312,44 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                 />
               </div>
             </div>
+
+            {/* Mail */}
+            <div className="app-card-inner p-3.5 rounded-xl space-y-2 border border-[var(--border-subtle)]">
+              <div className="flex justify-between items-center text-xs">
+                <div className="flex items-center gap-1.5 font-bold text-emerald-500 dark:text-emerald-400">
+                  <Mail className="w-3.5 h-3.5" />
+                  <span>MAIL (Hotmail/Outlook)</span>
+                </div>
+                <span className="font-mono font-bold text-title">{mailCount.toLocaleString('vi-VN')} TK ({mailRate}%)</span>
+              </div>
+              <div className="w-full h-2 bg-white/5 rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-gradient-to-r from-emerald-500 to-teal-500 rounded-full transition-all duration-500"
+                  style={{ width: `${mailRate}%` }}
+                />
+              </div>
+            </div>
+
+            {/* Facebook / Other */}
+            {(facebookCount > 0 || otherCount > 0) && (
+              <div className="app-card-inner p-3.5 rounded-xl space-y-2 border border-[var(--border-subtle)]">
+                <div className="flex justify-between items-center text-xs">
+                  <div className="flex items-center gap-1.5 font-bold text-blue-500 dark:text-blue-400">
+                    <Globe className="w-3.5 h-3.5" />
+                    <span>FACEBOOK / KHÁC</span>
+                  </div>
+                  <span className="font-mono font-bold text-title">
+                    {(facebookCount + otherCount).toLocaleString('vi-VN')} TK ({facebookRate}%)
+                  </span>
+                </div>
+                <div className="w-full h-2 bg-white/5 rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-gradient-to-r from-blue-500 to-indigo-500 rounded-full transition-all duration-500"
+                    style={{ width: `${total > 0 ? (((facebookCount + otherCount) / total) * 100).toFixed(1) : '0'}%` }}
+                  />
+                </div>
+              </div>
+            )}
           </div>
         </div>
 
@@ -302,11 +409,11 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
             </button>
 
             <button
-              onClick={() => onNavigateTab('exports')}
+              onClick={() => onNavigateTab('ingress')}
               className="p-3 rounded-xl bg-blue-500/10 hover:bg-blue-500/20 border border-blue-500/20 text-blue-300 text-xs font-bold transition-all flex flex-col items-center justify-center gap-1.5"
             >
               <Download className="w-5 h-5" />
-              <span>Xuất Dữ Liệu</span>
+              <span>Kéo Google Drive</span>
             </button>
 
             <button
@@ -342,7 +449,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                     #{idx + 1}
                   </div>
                   <div>
-                    <div className="font-bold text-title text-xs truncate">{buyer.buyer_name || buyer._id || 'Khách Mua Nhanh'}</div>
+                    <div className="font-bold text-title text-xs truncate">{buyer.name || buyer.buyer_name || buyer._id || 'Khách Mua Nhanh'}</div>
                     <div className="text-[10px] text-desc mt-0.5">Lượng mua</div>
                   </div>
                 </div>

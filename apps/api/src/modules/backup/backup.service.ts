@@ -161,28 +161,37 @@ export class BackupService {
     const { accounts, batches } = snapshot.data;
 
     let restoredAccounts = 0;
-    const bulkOps = accounts.map((acc: any) => ({
-      updateOne: {
-        filter: { username_normalized: acc.username_normalized },
-        update: { $set: acc },
-        upsert: true
-      }
-    }));
+    const bulkOps = accounts.map((acc: any) => {
+      const { _id, ...accWithoutId } = acc;
+      return {
+        updateOne: {
+          filter: {
+            platform: acc.platform || 'SHOPEE',
+            username_normalized: acc.username_normalized
+          },
+          update: { $set: accWithoutId },
+          upsert: true
+        }
+      };
+    });
 
     if (bulkOps.length > 0) {
-      const res = await this.accountModel.bulkWrite(bulkOps);
+      const res = await this.accountModel.bulkWrite(bulkOps, { ordered: false });
       restoredAccounts = (res.upsertedCount || 0) + (res.modifiedCount || 0);
     }
 
     if (batches && batches.length > 0) {
-      const batchOps = batches.map((b: any) => ({
-        updateOne: {
-          filter: { _id: b._id },
-          update: { $set: b },
-          upsert: true
-        }
-      }));
-      await this.batchModel.bulkWrite(batchOps);
+      const batchOps = batches.map((b: any) => {
+        const { _id, ...batchWithoutId } = b;
+        return {
+          updateOne: {
+            filter: { _id },
+            update: { $set: batchWithoutId },
+            upsert: true
+          }
+        };
+      });
+      await this.batchModel.bulkWrite(batchOps, { ordered: false });
     }
 
     await this.auditService.record({

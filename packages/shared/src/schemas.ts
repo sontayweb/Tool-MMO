@@ -25,6 +25,8 @@ export interface IAccount extends Document {
   coins?: string | number;
   email?: string;
   email_password_enc?: string;
+  recovery_email?: string;
+  mail_health_status?: string;
   custom_metadata?: Record<string, any>;
   raw?: {
     values?: any;
@@ -39,10 +41,18 @@ export interface IAccount extends Document {
     source_tab_label?: string;
     managed_by?: string;
     team?: string;
+    notes?: string;
     batch_id?: Types.ObjectId;
     first_scan_at: Date;
     last_scan_at: Date;
   };
+  data_layer?: "RAW" | "CORE";
+  legacy_unverified?: boolean;
+  origin_batch_id?: Types.ObjectId;
+  raw_source_ids?: Types.ObjectId[];
+  promoted_at?: Date;
+  raw_enc?: string;
+  shopee_cookies_enc?: string;
   status: AccountStatus;
   deleted_at?: Date;
   deleted_by?: string;
@@ -60,6 +70,9 @@ export interface IAccount extends Document {
     sold_to?: string;
     sold_at?: Date;
     order_id?: string;
+    unit_price?: number;
+    exported_at?: Date;
+    exported_by?: string;
     note?: string;
   };
   quality?: {
@@ -104,6 +117,8 @@ export const AccountSchema = new Schema<IAccount>(
     coins: { type: Schema.Types.Mixed },
     email: { type: String },
     email_password_enc: { type: String },
+    recovery_email: { type: String },
+    mail_health_status: { type: String, index: true },
     custom_metadata: { type: Schema.Types.Mixed },
     raw: {
       values: { type: Schema.Types.Mixed },
@@ -118,10 +133,18 @@ export const AccountSchema = new Schema<IAccount>(
       source_tab_label: String,
       managed_by: String,
       team: { type: String, default: "ALL", index: true },
+      notes: String,
       batch_id: { type: Schema.Types.ObjectId, ref: 'ScanBatch' },
       first_scan_at: { type: Date, default: Date.now },
       last_scan_at: { type: Date, default: Date.now, index: true }
     },
+    data_layer: { type: String, enum: ["RAW", "CORE"], default: "CORE", index: true },
+    legacy_unverified: { type: Boolean, default: false, index: true },
+    origin_batch_id: { type: Schema.Types.ObjectId, ref: 'ScanBatch' },
+    raw_source_ids: [{ type: Schema.Types.ObjectId, ref: 'RawAccount' }],
+    promoted_at: Date,
+    raw_enc: String,
+    shopee_cookies_enc: String,
     status: {
       type: String,
       enum: ["AVAILABLE", "SOLD", "USED", "ERROR", "BLACKLISTED", "TRASH"],
@@ -149,6 +172,9 @@ export const AccountSchema = new Schema<IAccount>(
       sold_to: String,
       sold_at: Date,
       order_id: String,
+      unit_price: Number,
+      exported_at: Date,
+      exported_by: String,
       note: String
     },
     quality: {
@@ -167,6 +193,10 @@ export const AccountSchema = new Schema<IAccount>(
 
 
 AccountSchema.index({ platform: 1, username_normalized: 1 }, { unique: true });
+AccountSchema.index({ platform: 1, status: 1, "metadata.team": 1, createdAt: -1 });
+AccountSchema.index({ platform: 1, status: 1, health_status: 1 });
+AccountSchema.index({ status: 1, "consumption.sold_at": -1 });
+AccountSchema.index({ createdAt: -1 });
 AccountSchema.index({ status: 1, "metadata.last_scan_at": -1 });
 AccountSchema.index({ "metadata.source_sheet": 1, status: 1 });
 AccountSchema.index({ "metadata.source_file": 1, status: 1 });
@@ -208,6 +238,7 @@ export interface IScanBatchRowError {
 
 export interface IScanBatch extends Document {
   status: ScanBatchStatus;
+  platform?: string;
   file_name: string;
   file_size?: number;
   sheets: IScanBatchSheet[];
@@ -251,6 +282,7 @@ export const ScanBatchSchema = new Schema<IScanBatch>(
       default: "PENDING",
       index: true
     },
+    platform: { type: String, default: "SHOPEE", index: true },
     file_name: { type: String, required: true },
     file_size: Number,
     sheets: [ScanBatchSheetSchema],
@@ -269,6 +301,7 @@ export const ScanBatchSchema = new Schema<IScanBatch>(
   },
   { timestamps: true }
 );
+ScanBatchSchema.index({ createdAt: -1 });
 
 
 // ExportJob Types & Schema
@@ -317,6 +350,7 @@ export const ExportJobSchema = new Schema<IExportJob>(
   },
   { timestamps: true }
 );
+ExportJobSchema.index({ createdAt: -1 });
 
 
 // AuditLog Types & Schema
@@ -324,6 +358,7 @@ export interface IAuditLog extends Document {
   action: string;
   actor_id: string;
   actor_username?: string;
+  platform?: string;
   ip_address?: string;
   timestamp: Date;
   target_type?: string;
@@ -338,6 +373,7 @@ export const AuditLogSchema = new Schema<IAuditLog>(
     action: { type: String, required: true, index: true },
     actor_id: { type: String, required: true, index: true },
     actor_username: String,
+    platform: { type: String, index: true },
     ip_address: String,
     timestamp: { type: Date, default: Date.now, index: true },
     target_type: String,
@@ -361,7 +397,7 @@ export interface IUser extends Document {
 
 export const UserSchema = new Schema<IUser>(
   {
-    username: { type: String, required: true, unique: true, index: true },
+    username: { type: String, required: true, unique: true },
     password_hash: { type: String, required: true },
     role: { 
       type: String, 
@@ -375,4 +411,211 @@ export const UserSchema = new Schema<IUser>(
   },
   { timestamps: true }
 );
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ARMS V2 ENTERPRISE MEDALLION SCHEMAS (raw_accounts, checker_sessions, worker_heartbeats)
+// ═══════════════════════════════════════════════════════════════════════════
+
+export type RawAccountPipelineStatus =
+  | "PENDING_CHECK"
+  | "CHECKING"
+  | "LIVE_READY"
+  | "PROMOTED"
+  | "ERROR_CLAIM"
+  | "DUPLICATE_IN_CORE"
+  | "DUPLICATE_SOLD_IN_CORE"
+  | "INVALID_TRASH";
+
+export interface IRawAccount extends Document {
+  batch_id?: Types.ObjectId;
+  platform: "SHOPEE" | "TIKTOK" | "FACEBOOK" | "MAIL" | "OTHER";
+  username: string;
+  username_normalized: string;
+  password_enc?: string;
+  cookie_enc?: string;
+  token_enc?: string;
+  session_token_enc?: string;
+  email?: string;
+  email_password_enc?: string;
+  phone?: string;
+  machine_id?: string;
+  coins?: number;
+  raw_enc?: string;
+  row_hash: string;
+  source: {
+    channel?: "LOCAL_TXT" | "UPLOAD" | "GDRIVE" | "API";
+    file_name?: string;
+    sheet_name?: string;
+    row_number?: number;
+    vendor_name?: string;
+    team?: string;
+  };
+  pipeline_status: RawAccountPipelineStatus;
+  lease?: {
+    session_id?: string;
+    worker_id?: string;
+    leased_at?: Date;
+    expires_at?: Date;
+  };
+  retry_count: number;
+  check_result?: {
+    status?: string;
+    error_code?: number;
+    error_msg?: string;
+    checked_at?: Date;
+    latency_ms?: number;
+    raw_response?: any;
+  };
+  core_account_id?: Types.ObjectId;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export const RawAccountSchema = new Schema<IRawAccount>(
+  {
+    batch_id: { type: Schema.Types.ObjectId, ref: "ScanBatch", index: true },
+    platform: {
+      type: String,
+      enum: ["SHOPEE", "TIKTOK", "FACEBOOK", "MAIL", "OTHER"],
+      default: "SHOPEE",
+      index: true
+    },
+    username: { type: String, required: true },
+    username_normalized: { type: String, required: true, index: true },
+    password_enc: String,
+    cookie_enc: String,
+    token_enc: String,
+    session_token_enc: String,
+    email: String,
+    email_password_enc: String,
+    phone: String,
+    machine_id: String,
+    coins: { type: Number, default: 0 },
+    raw_enc: String,
+    row_hash: { type: String, required: true },
+    source: {
+      channel: { type: String, enum: ["LOCAL_TXT", "UPLOAD", "GDRIVE", "API"], default: "LOCAL_TXT" },
+      file_name: String,
+      sheet_name: String,
+      row_number: Number,
+      vendor_name: String,
+      team: { type: String, default: "ALL" }
+    },
+    pipeline_status: {
+      type: String,
+      enum: [
+        "PENDING_CHECK",
+        "CHECKING",
+        "LIVE_READY",
+        "PROMOTED",
+        "ERROR_CLAIM",
+        "DUPLICATE_IN_CORE",
+        "DUPLICATE_SOLD_IN_CORE",
+        "INVALID_TRASH"
+      ],
+      default: "PENDING_CHECK",
+      index: true
+    },
+    lease: {
+      session_id: String,
+      worker_id: String,
+      leased_at: Date,
+      expires_at: Date
+    },
+    retry_count: { type: Number, default: 0 },
+    check_result: {
+      status: String,
+      error_code: Number,
+      error_msg: String,
+      checked_at: Date,
+      latency_ms: Number,
+      raw_response: Schema.Types.Mixed
+    },
+    core_account_id: { type: Schema.Types.ObjectId, ref: "Account" }
+  },
+  { timestamps: true, collection: "raw_accounts" }
+);
+
+RawAccountSchema.index({ batch_id: 1, row_hash: 1 });
+RawAccountSchema.index({ pipeline_status: 1, platform: 1, "lease.expires_at": 1, createdAt: 1 });
+RawAccountSchema.index({ platform: 1, username_normalized: 1 });
+RawAccountSchema.index({ "source.team": 1, pipeline_status: 1, createdAt: -1 });
+
+export interface ICheckerSession extends Document {
+  session_code: string;
+  target_layer: "RAW" | "CORE";
+  mode: string;
+  filter: any;
+  target_usernames?: string[];
+  status: "IDLE" | "RUNNING" | "PAUSED" | "STOPPED" | "COMPLETED";
+  total: number;
+  checked: number;
+  live_count: number;
+  error_count: number;
+  banned_count: number;
+  wrong_pass_count: number;
+  ivs_count: number;
+  retry_count: number;
+  promoted_count: number;
+  duplicate_core_count: number;
+  total_coins: number;
+  started_at: Date;
+  completed_at?: Date;
+  owner_username?: string;
+  recent_results: any[];
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export const CheckerSessionSchema = new Schema<ICheckerSession>(
+  {
+    session_code: { type: String, required: true, unique: true },
+    target_layer: { type: String, enum: ["RAW", "CORE"], default: "CORE" },
+    mode: { type: String, default: "UNVERIFIED" },
+    filter: { type: Schema.Types.Mixed, default: {} },
+    target_usernames: [String],
+    status: {
+      type: String,
+      enum: ["IDLE", "RUNNING", "PAUSED", "STOPPED", "COMPLETED"],
+      default: "IDLE",
+      index: true
+    },
+    total: { type: Number, default: 0 },
+    checked: { type: Number, default: 0 },
+    live_count: { type: Number, default: 0 },
+    error_count: { type: Number, default: 0 },
+    banned_count: { type: Number, default: 0 },
+    wrong_pass_count: { type: Number, default: 0 },
+    ivs_count: { type: Number, default: 0 },
+    retry_count: { type: Number, default: 0 },
+    promoted_count: { type: Number, default: 0 },
+    duplicate_core_count: { type: Number, default: 0 },
+    total_coins: { type: Number, default: 0 },
+    started_at: { type: Date, default: Date.now },
+    completed_at: Date,
+    owner_username: String,
+    recent_results: { type: Schema.Types.Mixed, default: [] }
+  },
+  { timestamps: true, collection: "checker_sessions" }
+);
+
+export interface IWorkerHeartbeat extends Document {
+  worker_id: string;
+  worker_name: string;
+  active_threads: number;
+  delay?: number;
+  last_seen_at: Date;
+}
+
+export const WorkerHeartbeatSchema = new Schema<IWorkerHeartbeat>(
+  {
+    worker_id: { type: String, required: true, unique: true },
+    worker_name: { type: String, required: true },
+    active_threads: { type: Number, default: 1 },
+    delay: { type: Number, default: 0.5 },
+    last_seen_at: { type: Date, default: Date.now, index: true }
+  },
+  { timestamps: true, collection: "worker_heartbeats" }
+);
+
 

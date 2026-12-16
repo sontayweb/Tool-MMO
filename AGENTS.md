@@ -31,3 +31,7 @@
    - Chỉ Cookie MÃ HÓA ĐỘC QUYỀN mới được dùng để nhận diện: Shopee (`SPC_F=`, `.shopee.vn`), TikTok (`ttwid=`, `odin_tt=`), Facebook (`c_user=` kết hợp `xs=`).
    - `PLATFORM_FALLBACK_DEFAULT = 'SHOPEE'` (hằng số trong `domain-rules.ts`): Toàn bộ service phải import hằng số này, CẤM hardcode string `'TIKTOK'` làm giá trị fallback.
    - Auto-Fix khi tái xử lý raw data PHẢI kế thừa `platform` từ bản ghi DB gốc làm `default_platform`, không để parser tự đoán lại từ đầu.
+14. **KỶ LUẬT KẾ THỪA KIẾN TRÚC & SỔ CÁI LỘ TRÌNH (ZERO-CONTEXT-LOSS CONTINUITY & MXV EXCHANGE ARCHITECTURE)**:
+   - Khi bắt đầu phiên làm việc mới hoặc tiếp nhận phát triển tính năng mới, BẮT BUỘC đọc [`docs/ARMS_MASTER_ARCHITECTURE_AND_CONTINUITY_BIBLE.md`](./docs/ARMS_MASTER_ARCHITECTURE_AND_CONTINUITY_BIBLE.md) và [`docs/ARMS_LONG_TERM_ROADMAP_BACKLOG.csv`](./docs/ARMS_LONG_TERM_ROADMAP_BACKLOG.csv) để nắm rõ trạng thái bàn giao và các hạng mục `NEXT_UP`.
+   - Tuân thủ kiến trúc **Medallion 2 Tầng (`raw_accounts` Bronze ➔ `accounts` Core/Gold)** và nguyên tắc **Chống Bán Trùng Tuyệt Đối (`status: { $nin: ['SOLD', 'USED'] }`)** trên mọi luồng Ingest, Sanitation và Live-Checker.
+   - **Kỷ luật Thư mục Gốc**: Thư mục gốc chỉ được chứa đúng 8 tệp cấu hình cốt lõi (`.env`, `.gitignore`, `AGENTS.md`, `README.md`, `ecosystem.config.js`, `package.json`, `package-lock.json`, `tsconfig.json`). CẤM tạo các file script `.js`/`.ts`/`.txt` rời rạc ở thư mục gốc.

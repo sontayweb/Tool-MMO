@@ -54,6 +54,12 @@ interface CheckerSessionData {
     active_threads?: number;
     last_heartbeat_at?: number | null;
   };
+  runtime_config?: {
+    profile: 'SAFE' | 'BALANCED' | 'TURBO' | 'CUSTOM';
+    concurrency: number;
+    delay: number;
+    keep_awake: boolean;
+  };
   recent_results: CheckResultItem[];
 }
 
@@ -78,10 +84,38 @@ export const LiveCheckerModal: React.FC<LiveCheckerModalProps> = ({
 
   const [session, setSession] = useState<CheckerSessionData | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
+  const [updatingConfig, setUpdatingConfig] = useState<boolean>(false);
   const [filterType, setFilterType] = useState<'ALL' | 'LIVE' | 'ERROR' | 'IVS'>('ALL');
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const pollTimerRef = useRef<NodeJS.Timeout | null>(null);
+
+  const handleUpdateRuntimeConfig = async (patch: {
+    profile?: 'SAFE' | 'BALANCED' | 'TURBO';
+    keep_awake?: boolean;
+  }) => {
+    setUpdatingConfig(true);
+    try {
+      const res = await api.post('/accounts/checker/config', patch);
+      if (res?.runtime_config) {
+        setSession(prev => prev ? { ...prev, runtime_config: res.runtime_config } : prev);
+        const label =
+          res.runtime_config.profile === 'TURBO'
+            ? 'Tăng tốc (Turbo - 6 luồng)'
+            : res.runtime_config.profile === 'BALANCED'
+              ? 'Cân bằng (4 luồng)'
+              : 'An toàn (2 luồng)';
+        showToast?.(
+          `Đã cập nhật nóng cấu hình: ${label} • Chống ngủ máy: ${res.runtime_config.keep_awake ? 'BẬT' : 'TẮT'}`,
+          'success'
+        );
+      }
+    } catch (err: any) {
+      showToast?.(err.message || 'Không thể cập nhật cấu hình tốc độ', 'error');
+    } finally {
+      setUpdatingConfig(false);
+    }
+  };
 
   // Cập nhật chế độ mặc định khi danh sách chọn thay đổi
   useEffect(() => {
@@ -212,35 +246,10 @@ export const LiveCheckerModal: React.FC<LiveCheckerModalProps> = ({
   const handleExportClaim = async (format: 'EXCEL' | 'TXT' = 'EXCEL') => {
     setExportingClaim(true);
     try {
-      const token = typeof window !== 'undefined' ? localStorage.getItem('token') : '';
-      const response = await fetch('/api/accounts/checker/export-claim', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {})
-        },
-        body: JSON.stringify({
-          session_id: session?.id,
-          format
-        })
+      await api.exportClaimReport({
+        session_id: session?.id,
+        format
       });
-
-      if (!response.ok) {
-        throw new Error('Không thể xuất file khiếu nại');
-      }
-
-      const blob = await response.blob();
-      const url = window.URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = format === 'EXCEL'
-        ? `khieu_nai_shopee_${session?.id || Date.now()}.xlsx`
-        : `khieu_nai_shopee_${session?.id || Date.now()}.txt`;
-      document.body.appendChild(a);
-      a.click();
-      window.URL.revokeObjectURL(url);
-      document.body.removeChild(a);
-
       showToast?.(`Đã tải file khiếu nại ${session?.error_count || 0} tài khoản lỗi!`, 'success');
     } catch (err: any) {
       showToast?.(err.message || 'Lỗi khi xuất file khiếu nại', 'error');
@@ -299,6 +308,64 @@ export const LiveCheckerModal: React.FC<LiveCheckerModalProps> = ({
       }
     >
       <div className="space-y-4 pt-1">
+        {/* THANH ĐIỀU KHIỂN TỐC ĐỘ ĐỘNG (DYNAMIC SPEED PROFILE) & CHỐNG NGỦ MÁY */}
+        <div className="p-3 rounded-2xl bg-slate-900/70 border border-slate-800/90 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="space-y-1">
+            <div className="text-[11px] font-bold text-slate-300 flex items-center gap-1.5">
+              <Activity className="w-3.5 h-3.5 text-orange-400" />
+              <span>Chế độ tốc độ Worker (Mặc định An toàn • Đổi nóng không cần khởi động lại)</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {[
+                { key: 'SAFE' as const, label: '🛡️ An toàn', sub: '2 luồng • 0.8s' },
+                { key: 'BALANCED' as const, label: '⚡ Cân bằng', sub: '4 luồng • 0.35s' },
+                { key: 'TURBO' as const, label: '🚀 Turbo', sub: '6 luồng • 0.15s' }
+              ].map(p => {
+                const active = (session?.runtime_config?.profile || 'SAFE') === p.key;
+                return (
+                  <button
+                    key={p.key}
+                    type="button"
+                    disabled={updatingConfig}
+                    onClick={() => handleUpdateRuntimeConfig({ profile: p.key })}
+                    className={`px-2.5 py-1.5 rounded-xl border text-left transition-all ${
+                      active
+                        ? 'bg-orange-500/15 border-orange-500 text-orange-300 font-bold shadow-sm'
+                        : 'bg-slate-950/50 border-slate-800 text-slate-400 hover:border-slate-700 hover:text-slate-200'
+                    }`}
+                  >
+                    <div className="text-[11px] leading-tight">{p.label}</div>
+                    <div className="text-[9px] opacity-75">{p.sub}</div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <button
+            type="button"
+            disabled={updatingConfig}
+            onClick={() =>
+              handleUpdateRuntimeConfig({
+                keep_awake: !(session?.runtime_config?.keep_awake ?? false)
+              })
+            }
+            className={`px-3 py-2 rounded-xl border text-xs font-semibold flex items-center gap-2 transition-all self-start sm:self-center ${
+              session?.runtime_config?.keep_awake
+                ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-300'
+                : 'bg-slate-950/60 border-slate-800 text-slate-400 hover:border-slate-700'
+            }`}
+            title="Giữ Windows không tự vào chế độ Sleep khi phiên quét đang chạy ngầm"
+          >
+            <span
+              className={`w-2 h-2 rounded-full ${
+                session?.runtime_config?.keep_awake ? 'bg-emerald-400 animate-pulse' : 'bg-slate-600'
+              }`}
+            />
+            <span>Chống ngủ máy: {session?.runtime_config?.keep_awake ? 'BẬT' : 'TẮT'}</span>
+          </button>
+        </div>
+
         {/* KHU VỰC CẤU HÌNH KHI CHƯA CHẠY */}
         {!isRunning && (!session || session.status === 'IDLE' || session.status === 'COMPLETED' || session.status === 'STOPPED') && (
           <div className="p-3.5 rounded-2xl bg-slate-900/60 border border-slate-800 space-y-3">
@@ -308,11 +375,10 @@ export const LiveCheckerModal: React.FC<LiveCheckerModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setMode('SELECTED')}
-                  className={`p-2.5 rounded-xl border text-left transition-all ${
-                    mode === 'SELECTED'
-                      ? 'bg-orange-500/10 border-orange-500 text-orange-400 font-bold'
-                      : 'bg-slate-950/40 border-slate-800 text-slate-400 hover:border-slate-700'
-                  }`}
+                  className={`p-2.5 rounded-xl border text-left transition-all ${mode === 'SELECTED'
+                    ? 'bg-orange-500/10 border-orange-500 text-orange-400 font-bold'
+                    : 'bg-slate-950/40 border-slate-800 text-slate-400 hover:border-slate-700'
+                    }`}
                 >
                   <div className="text-xs">Đã chọn ({selectedUsernames.length})</div>
                   <div className="text-[10px] opacity-70">Chỉ nick đang tích</div>
@@ -322,11 +388,10 @@ export const LiveCheckerModal: React.FC<LiveCheckerModalProps> = ({
               <button
                 type="button"
                 onClick={() => setMode('UNVERIFIED')}
-                className={`p-2.5 rounded-xl border text-left transition-all ${
-                  mode === 'UNVERIFIED'
-                    ? 'bg-orange-500/10 border-orange-500 text-orange-400 font-bold'
-                    : 'bg-slate-950/40 border-slate-800 text-slate-400 hover:border-slate-700'
-                }`}
+                className={`p-2.5 rounded-xl border text-left transition-all ${mode === 'UNVERIFIED'
+                  ? 'bg-orange-500/10 border-orange-500 text-orange-400 font-bold'
+                  : 'bg-slate-950/40 border-slate-800 text-slate-400 hover:border-slate-700'
+                  }`}
               >
                 <div className="text-xs">Chưa Kiểm Tra</div>
                 <div className="text-[10px] opacity-70">Kho nick UNKNOWN</div>
@@ -335,11 +400,10 @@ export const LiveCheckerModal: React.FC<LiveCheckerModalProps> = ({
               <button
                 type="button"
                 onClick={() => setMode('ERRORS_ONLY')}
-                className={`p-2.5 rounded-xl border text-left transition-all ${
-                  mode === 'ERRORS_ONLY'
-                    ? 'bg-orange-500/10 border-orange-500 text-orange-400 font-bold'
-                    : 'bg-slate-950/40 border-slate-800 text-slate-400 hover:border-slate-700'
-                }`}
+                className={`p-2.5 rounded-xl border text-left transition-all ${mode === 'ERRORS_ONLY'
+                  ? 'bg-orange-500/10 border-orange-500 text-orange-400 font-bold'
+                  : 'bg-slate-950/40 border-slate-800 text-slate-400 hover:border-slate-700'
+                  }`}
               >
                 <div className="text-xs">Check Lại Nick Lỗi</div>
                 <div className="text-[10px] opacity-70">Tất cả nick ERROR</div>
@@ -348,11 +412,10 @@ export const LiveCheckerModal: React.FC<LiveCheckerModalProps> = ({
               <button
                 type="button"
                 onClick={() => setMode('ALL_SHOPEE')}
-                className={`p-2.5 rounded-xl border text-left transition-all ${
-                  mode === 'ALL_SHOPEE'
-                    ? 'bg-orange-500/10 border-orange-500 text-orange-400 font-bold'
-                    : 'bg-slate-950/40 border-slate-800 text-slate-400 hover:border-slate-700'
-                }`}
+                className={`p-2.5 rounded-xl border text-left transition-all ${mode === 'ALL_SHOPEE'
+                  ? 'bg-orange-500/10 border-orange-500 text-orange-400 font-bold'
+                  : 'bg-slate-950/40 border-slate-800 text-slate-400 hover:border-slate-700'
+                  }`}
               >
                 <div className="text-xs">Toàn Bộ Kho Shopee</div>
                 <div className="text-[10px] opacity-70">Chạy toàn bộ tài khoản</div>
@@ -468,33 +531,30 @@ export const LiveCheckerModal: React.FC<LiveCheckerModalProps> = ({
               <button
                 type="button"
                 onClick={() => setFilterType('ALL')}
-                className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all ${
-                  filterType === 'ALL'
-                    ? 'bg-slate-700 text-white'
-                    : 'bg-slate-900 text-slate-400 hover:text-white'
-                }`}
+                className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all ${filterType === 'ALL'
+                  ? 'bg-slate-700 text-white'
+                  : 'bg-slate-900 text-slate-400 hover:text-white'
+                  }`}
               >
                 Tất Cả ({session.recent_results.length})
               </button>
               <button
                 type="button"
                 onClick={() => setFilterType('LIVE')}
-                className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all ${
-                  filterType === 'LIVE'
-                    ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                    : 'bg-slate-900 text-slate-400 hover:text-emerald-400'
-                }`}
+                className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all ${filterType === 'LIVE'
+                  ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                  : 'bg-slate-900 text-slate-400 hover:text-emerald-400'
+                  }`}
               >
                 Chỉ LIVE ({session.live_count})
               </button>
               <button
                 type="button"
                 onClick={() => setFilterType('ERROR')}
-                className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all ${
-                  filterType === 'ERROR'
-                    ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
-                    : 'bg-slate-900 text-slate-400 hover:text-rose-400'
-                }`}
+                className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all ${filterType === 'ERROR'
+                  ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
+                  : 'bg-slate-900 text-slate-400 hover:text-rose-400'
+                  }`}
               >
                 Chỉ LỖI ({session.error_count})
               </button>
@@ -502,11 +562,10 @@ export const LiveCheckerModal: React.FC<LiveCheckerModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setFilterType('IVS')}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all ${
-                    filterType === 'IVS'
-                      ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
-                      : 'bg-slate-900 text-slate-400 hover:text-amber-400'
-                  }`}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all ${filterType === 'IVS'
+                    ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                    : 'bg-slate-900 text-slate-400 hover:text-amber-400'
+                    }`}
                 >
                   Cần OTP ({session.ivs_count})
                 </button>

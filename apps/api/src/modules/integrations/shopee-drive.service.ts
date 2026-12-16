@@ -5,7 +5,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { google } from 'googleapis';
 import * as ExcelJS from 'exceljs';
-import { IAccount, AccountParser, CryptoService, UsernameNormalizer } from '@arms/shared';
+import { IAccount, AccountParser, CryptoService, UsernameNormalizer, extractCellText } from '@arms/shared';
 import { AuditService } from '../audit/audit.service.js';
 
 export interface SyncProgress {
@@ -95,13 +95,32 @@ export class ShopeeDriveService implements OnModuleInit, OnModuleDestroy {
     }, intervalMs);
   }
 
+  private resolveOAuthPaths() {
+    const rootDir = path.resolve(process.cwd(), process.cwd().endsWith('api') ? '../..' : '.');
+    const credDir = fs.existsSync(path.join(rootDir, 'config', 'credentials'))
+      ? path.join(rootDir, 'config', 'credentials')
+      : rootDir;
+    const searchDirs = credDir !== rootDir ? [credDir, rootDir] : [rootDir];
+    let credPath = path.join(credDir, 'google_credentials.json');
+    for (const dir of searchDirs) {
+      if (!fs.existsSync(dir)) continue;
+      const found = fs.readdirSync(dir).find(f => f.startsWith('client_secret_') && f.endsWith('.json'));
+      if (found) {
+        credPath = path.join(dir, found);
+        break;
+      }
+    }
+    const tokenPath = fs.existsSync(path.join(credDir, 'google_token.json'))
+      ? path.join(credDir, 'google_token.json')
+      : fs.existsSync(path.join(rootDir, 'google_token.json'))
+        ? path.join(rootDir, 'google_token.json')
+        : path.join(credDir, 'google_token.json');
+    return { credPath, tokenPath };
+  }
+
   private initOAuthClient() {
     try {
-      const rootDir = path.resolve(process.cwd(), process.cwd().endsWith('api') ? '../..' : '.');
-      const files = fs.readdirSync(rootDir);
-      const credFile = files.find(f => f.startsWith('client_secret_') && f.endsWith('.json')) || 'google_credentials.json';
-      const credPath = path.join(rootDir, credFile);
-      const tokenPath = path.join(rootDir, 'google_token.json');
+      const { credPath, tokenPath } = this.resolveOAuthPaths();
 
       if (fs.existsSync(credPath)) {
         const creds = JSON.parse(fs.readFileSync(credPath, 'utf8'));
@@ -114,12 +133,12 @@ export class ShopeeDriveService implements OnModuleInit, OnModuleDestroy {
           );
 
           if (fs.existsSync(tokenPath)) {
-            const tokens = JSON.parse(fs.readFileSync(tokenPath, 'utf8'));
-            this.oauth2Client.setCredentials(tokens);
+            let currentTokens = JSON.parse(fs.readFileSync(tokenPath, 'utf8'));
+            this.oauth2Client.setCredentials(currentTokens);
 
             this.oauth2Client.on('tokens', (newTokens: any) => {
-              const merged = { ...tokens, ...newTokens };
-              fs.writeFileSync(tokenPath, JSON.stringify(merged, null, 2), 'utf8');
+              currentTokens = { ...currentTokens, ...newTokens };
+              fs.writeFileSync(tokenPath, JSON.stringify(currentTokens, null, 2), 'utf8');
               this.logger.log('Google OAuth tokens refreshed & persisted automatically.');
             });
             this.logger.log('Shopee Drive OAuth2 Client initialized successfully.');
@@ -132,8 +151,7 @@ export class ShopeeDriveService implements OnModuleInit, OnModuleDestroy {
   }
 
   async getStatus() {
-    const rootDir = path.resolve(process.cwd(), process.cwd().endsWith('api') ? '../..' : '.');
-    const tokenPath = path.join(rootDir, 'google_token.json');
+    const { tokenPath } = this.resolveOAuthPaths();
     const hasToken = fs.existsSync(tokenPath);
 
     return {
@@ -255,15 +273,17 @@ export class ShopeeDriveService implements OnModuleInit, OnModuleDestroy {
       pageToken = res.data.nextPageToken;
     } while (pageToken);
 
-    const isTikTokFile = (name: string) => {
+    const isDedicatedOtherPlatformFile = (name: string) => {
+      const detected = AccountParser.matchKeywordPlatform(name);
+      if (detected && detected !== 'SHOPEE') return true;
       const n = (name || '').toLowerCase();
-      return n.includes('tiktok') || n.includes('700 acc') || n.includes('boxphone') || n.startsWith('tt_');
+      return n.includes('700 acc') || n.startsWith('tt_');
     };
 
-    // Lọc danh sách file thuộc phân hệ Shopee (bỏ qua file thuộc kho TikTok)
+    // Lọc danh sách file ứng viên cho phân hệ Shopee (bỏ qua file chuyên biệt của TikTok/FB/Mail)
     const validFiles = allFiles
       .filter(f => !f.name?.startsWith('~') && !f.name?.startsWith('.'))
-      .filter(f => !isTikTokFile(f.name));
+      .filter(f => !isDedicatedOtherPlatformFile(f.name));
 
     this.progress.files_total = validFiles.length;
     this.progress.stage = 'PROCESSING_FILES';
@@ -439,11 +459,7 @@ export class ShopeeDriveService implements OnModuleInit, OnModuleDestroy {
         worksheet.eachRow({ includeEmpty: false }, (row) => {
           const rowArray: string[] = [];
           row.eachCell({ includeEmpty: true }, (c) => {
-            let val: any = c.value;
-            if (val && typeof val === 'object') {
-              val = val.text || val.result || JSON.stringify(val);
-            }
-            rowArray.push(val !== undefined && val !== null ? String(val).trim() : '');
+            rowArray.push(extractCellText(c.value));
           });
           if (rowArray.some(v => v.length > 0)) {
             rows.push(rowArray);
@@ -464,21 +480,51 @@ export class ShopeeDriveService implements OnModuleInit, OnModuleDestroy {
 
     for (const tab of tabsPayload) {
       const tabName = tab.sheetName;
+      const sheetClass = AccountParser.classifySheet(file.name || '', tabName, tab.rows);
+
+      // Chặn triệt để sheet Proxy / Order-ID và sheet chuyên biệt thuộc TikTok / Facebook / Mail (chống nhiễm chéo!)
+      if (sheetClass.is_non_account_sheet) {
+        this.pushLog(
+          `[${new Date().toLocaleTimeString()}]   ⏭️ Bỏ qua Tab "${tabName}" (${sheetClass.reason}).`
+        );
+        continue;
+      }
+      if (sheetClass.platform !== 'SHOPEE') {
+        this.pushLog(
+          `[${new Date().toLocaleTimeString()}]   ⏭️ Bỏ qua Tab "${tabName}" — phát hiện thuộc phân hệ ${sheetClass.platform} (${sheetClass.confidence}), không nạp vào kho SHOPEE.`
+        );
+        continue;
+      }
+
       const bulkOps: any[] = [];
+      let skippedOtherPlatformRows = 0;
 
       tab.rows.forEach((rowArray, rIdx) => {
-        if (rIdx === 0 && rowArray.some((c: string) => c.toLowerCase().includes('user') || c.toLowerCase().includes('pass') || c.toUpperCase().includes('STT'))) {
+        if (
+          rIdx === 0 &&
+          rowArray.some((c: string) =>
+            /username|tài khoản|tai khoan|thông tin acc|thong tin acc|password|mật khẩu|\bstt\b/i.test(String(c || ''))
+          )
+        ) {
           return;
         }
 
-        const parsed = AccountParser.parseRow(rowArray, rIdx, {
+        // Để parser nhận diện từng dòng theo Cookie độc quyền -> Tên Tab -> Tên File -> Fallback SHOPEE
+        // KHÔNG ép default_platform='SHOPEE' khi dòng chứa cookie TikTok/Facebook hoặc là Mail thuần
+        const parsed = AccountParser.parseRow(rowArray, rIdx + 1, {
           source_file: file.name,
           source_tab: tabName,
-          default_platform: 'SHOPEE'
+          default_platform: 'AUTO'
         });
 
         if (!parsed.is_valid || !parsed.username) {
           this.progress.accounts_errors++;
+          return;
+        }
+
+        // Cô lập nghiêm ngặt: ShopeeDriveService chỉ nạp tài khoản thực sự thuộc SHOPEE
+        if (parsed.platform !== 'SHOPEE') {
+          skippedOtherPlatformRows++;
           return;
         }
 
@@ -490,7 +536,7 @@ export class ShopeeDriveService implements OnModuleInit, OnModuleDestroy {
         const session_token_enc = parsed.session_token ? this.cryptoService.encrypt(parsed.session_token) : undefined;
         const email_password_enc = parsed.email_password ? this.cryptoService.encrypt(parsed.email_password) : undefined;
 
-        const targetPlatform = (parsed.platform && parsed.platform !== 'OTHER' && parsed.platform !== 'MAIL') ? parsed.platform : 'SHOPEE';
+        const targetPlatform = 'SHOPEE';
 
         const setFields: any = {
           username: parsed.username,
@@ -518,7 +564,17 @@ export class ShopeeDriveService implements OnModuleInit, OnModuleDestroy {
         if (parsed.custom_metadata?.coins) setFields.coins = parsed.custom_metadata.coins;
         if (parsed.email) setFields.email = parsed.email;
         if (email_password_enc) setFields.email_password_enc = email_password_enc;
-        if (parsed.custom_metadata) setFields.custom_metadata = parsed.custom_metadata;
+        if (parsed.recovery_email) setFields.recovery_email = parsed.recovery_email;
+
+        // Merge từng key trong custom_metadata bằng dot-notation để KHÔNG BAO GIỜ xóa mất mail_oauth2 / check_response!
+        if (parsed.custom_metadata && typeof parsed.custom_metadata === 'object') {
+          for (const [k, v] of Object.entries(parsed.custom_metadata)) {
+            if (v !== undefined && v !== null && k !== 'mail_oauth2' && k !== 'check_response') {
+              setFields[`custom_metadata.${k}`] = v;
+            }
+          }
+        }
+
         setFields.raw = {
           row_number: rIdx + 1,
           values: rowArray,
@@ -527,9 +583,11 @@ export class ShopeeDriveService implements OnModuleInit, OnModuleDestroy {
 
         bulkOps.push({
           updateOne: {
+            // CHỐNG BÁN TRÙNG TUYỆT ĐỐI (Rule 14): KHÔNG ghi đè tài khoản SOLD / USED
             filter: {
               platform: targetPlatform,
-              username_normalized: parsed.username_normalized
+              username_normalized: parsed.username_normalized,
+              status: { $nin: ['SOLD', 'USED'] }
             },
             update: {
               $set: setFields,
@@ -538,6 +596,9 @@ export class ShopeeDriveService implements OnModuleInit, OnModuleDestroy {
               },
               $setOnInsert: {
                 status: 'AVAILABLE',
+                data_layer: 'RAW',
+                legacy_unverified: true,
+                'metadata.first_scan_at': new Date(),
                 createdAt: new Date(),
                 history: [{
                   action: 'SHOPEE_DRIVE_INGRESS',
@@ -551,6 +612,12 @@ export class ShopeeDriveService implements OnModuleInit, OnModuleDestroy {
         });
       });
 
+      if (skippedOtherPlatformRows > 0) {
+        this.pushLog(
+          `[${new Date().toLocaleTimeString()}]   🛡️ Tab "${tabName}": đã cô lập bỏ qua ${skippedOtherPlatformRows} dòng không thuộc SHOPEE.`
+        );
+      }
+
       if (bulkOps.length > 0) {
         try {
           const res = await this.accountModel.bulkWrite(bulkOps, { ordered: false });
@@ -561,13 +628,17 @@ export class ShopeeDriveService implements OnModuleInit, OnModuleDestroy {
           );
         } catch (bulkErr: any) {
           // Khi dùng ordered: false, MongoDB vẫn nạp thành công các item không lỗi
+          // Lỗi E11000 phát sinh khi bỏ qua tài khoản SOLD/USED được bảo vệ (Anti-Double-Spend)
           const inserted = bulkErr.result?.nUpserted || bulkErr.result?.upsertedCount || 0;
           const modified = bulkErr.result?.nModified || bulkErr.result?.modifiedCount || 0;
+          const writeErrors = bulkErr.writeErrors || [];
+          const protectedSkipped = writeErrors.filter((e: any) => e.code === 11000).length;
+          const realErrors = Math.max(0, writeErrors.length - protectedSkipped);
           this.progress.accounts_inserted += inserted;
           this.progress.accounts_updated += modified;
-          this.progress.accounts_errors += (bulkErr.writeErrors?.length || 1);
+          this.progress.accounts_errors += realErrors;
           this.pushLog(
-            `[${new Date().toLocaleTimeString()}]   ⚠️ Tab "${tabName}": +${inserted} mới, +${modified} cập nhật, ${bulkErr.writeErrors?.length || 1} dòng lỗi format.`
+            `[${new Date().toLocaleTimeString()}]   ↳ Tab "${tabName}": +${inserted} mới, +${modified} cập nhật, 🛡️ bảo vệ ${protectedSkipped} SOLD/USED${realErrors > 0 ? `, ⚠️ ${realErrors} lỗi` : ''}.`
           );
         }
       }

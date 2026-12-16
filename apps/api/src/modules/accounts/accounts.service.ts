@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, Optional } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { IAccount, UsernameNormalizer, CryptoService, PlatformRules } from '@arms/shared';
@@ -10,7 +10,21 @@ export class AccountsService {
     @InjectModel('Account') private readonly accountModel: Model<IAccount>,
     private readonly cryptoService: CryptoService,
     private readonly auditService: AuditService,
+    @Optional() @InjectModel('RawAccount') private readonly rawAccountModel?: Model<any>,
   ) {}
+
+  private escapeRegExp(str: string): string {
+    return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  private safeDecrypt(encrypted?: string): string {
+    if (!encrypted) return '';
+    try {
+      return this.cryptoService.decrypt(encrypted);
+    } catch {
+      return '';
+    }
+  }
 
   // ----------------------------------------------------------------
   // FIND ALL: Lấy danh sách tài khoản theo bộ lọc chuyên sâu
@@ -19,6 +33,9 @@ export class AccountsService {
     platform?: string;
     machine_id?: string;
     status?: string;
+    health_status?: string;
+    data_layer?: string;
+    only_live?: string;
     source_file?: string;
     source_sheet?: string;
     managed_by?: string;
@@ -28,6 +45,10 @@ export class AccountsService {
     batch_id?: string;
     search?: string;
     data_quality?: string;
+    has_cookie?: string;
+    has_email?: string;
+    has_password?: string;
+    has_token?: string;
     tags?: string;
     limit?: number;
     skip?: number;
@@ -48,6 +69,14 @@ export class AccountsService {
     } else {
       filter.status = { $ne: 'TRASH' };
     }
+    if (query.health_status && query.health_status !== 'ALL') {
+      filter.health_status = query.health_status;
+    } else if (query.only_live === 'true') {
+      filter.health_status = 'LIVE';
+    }
+    if (query.data_layer && query.data_layer !== 'ALL') {
+      filter.data_layer = query.data_layer;
+    }
     if (query.source_file) filter['metadata.source_file'] = query.source_file;
     if (query.source_sheet) filter['metadata.source_sheet'] = query.source_sheet;
     if (query.managed_by) filter['metadata.managed_by'] = query.managed_by;
@@ -56,16 +85,24 @@ export class AccountsService {
     if (query.date_from || query.date_to) {
       filter['metadata.last_scan_at'] = {};
       if (query.date_from) filter['metadata.last_scan_at'].$gte = new Date(query.date_from);
-      if (query.date_to) filter['metadata.last_scan_at'].$lte = new Date(query.date_to);
+      if (query.date_to) {
+        const endDate = new Date(query.date_to);
+        if (query.date_to.length <= 10) endDate.setHours(23, 59, 59, 999);
+        filter['metadata.last_scan_at'].$lte = endDate;
+      }
     }
 
     if (query.search) {
+      const escapedSearch = this.escapeRegExp(query.search.trim());
       filter.$or = [
-        { username: { $regex: query.search, $options: 'i' } },
-        { email: { $regex: query.search, $options: 'i' } },
-        { 'metadata.notes': { $regex: query.search, $options: 'i' } },
-        { 'metadata.source_file': { $regex: query.search, $options: 'i' } },
-        { 'metadata.source_sheet': { $regex: query.search, $options: 'i' } }
+        { username: { $regex: escapedSearch, $options: 'i' } },
+        { email: { $regex: escapedSearch, $options: 'i' } },
+        { phone: { $regex: escapedSearch, $options: 'i' } },
+        { 'consumption.sold_to': { $regex: escapedSearch, $options: 'i' } },
+        { 'consumption.order_id': { $regex: escapedSearch, $options: 'i' } },
+        { 'metadata.notes': { $regex: escapedSearch, $options: 'i' } },
+        { 'metadata.source_file': { $regex: escapedSearch, $options: 'i' } },
+        { 'metadata.source_sheet': { $regex: escapedSearch, $options: 'i' } }
       ];
     }
 
@@ -84,7 +121,9 @@ export class AccountsService {
       } else if (corruptedFilter.$or) {
         filter.$and.push({ $or: corruptedFilter.$or });
       }
-      delete filter.status;
+      if (!query.status || query.status === 'ALL') {
+        filter.status = { $ne: 'TRASH' };
+      }
     } else if (query.data_quality === 'missing_core') {
       const missingFilter = PlatformRules.getMissingCoreMongoFilter(query.platform);
       if (!filter.$and) filter.$and = [];
@@ -103,16 +142,33 @@ export class AccountsService {
       filter.email = { $nin: [null, ''] };
     }
 
+    // Boolean field quick-filters (tương thích tham số từ Frontend api.ts)
+    if (query.has_cookie === 'true') {
+      if (!filter.$and) filter.$and = [];
+      filter.$and.push({ $or: [{ 'quality.has_cookie': true }, { cookie_enc: { $nin: [null, ''] } }] });
+    }
+    if (query.has_token === 'true') {
+      if (!filter.$and) filter.$and = [];
+      filter.$and.push({ $or: [{ 'quality.has_token': true }, { token_enc: { $nin: [null, ''] } }, { session_token: { $nin: [null, ''] } }] });
+    }
+    if (query.has_email === 'true') {
+      if (!filter.$and) filter.$and = [];
+      filter.$and.push({ email: { $nin: [null, ''] } });
+    }
+    if (query.has_password === 'true') {
+      if (!filter.$and) filter.$and = [];
+      filter.$and.push({ password_enc: { $nin: [null, ''] } });
+    }
+
     if (query.tags) {
       const tagList = query.tags.split(',').map((t: string) => t.trim()).filter(Boolean);
       if (tagList.length > 0) filter.tags = { $all: tagList };
     }
 
-    const limit = query.limit || 20;
-    const skip = query.skip || 0;
+    const limit = Math.min(Math.max(1, Number(query.limit) || 20), 500);
+    const skip = Math.max(0, Number(query.skip) || 0);
 
     const total = await this.accountModel.countDocuments(filter);
-    console.log(`[API MONGODB TRUY VẤN] Filter:`, JSON.stringify(filter), `| Đếm được từ DB:`, total);
     const accounts = await this.accountModel.find(filter)
       .sort({ createdAt: -1 })
       .limit(limit)
@@ -134,9 +190,12 @@ export class AccountsService {
   // ----------------------------------------------------------------
   // FIND ONE: Xem chi tiết 1 tài khoản
   // ----------------------------------------------------------------
-  async findOne(username: string, user: { username: string; role: string; team?: string }) {
+  async findOne(username: string, user: { username: string; role: string; team?: string }, platform?: string) {
     const normalized = UsernameNormalizer.normalize(username);
-    const account = await this.accountModel.findOne({ username_normalized: normalized }).lean();
+    const filter: any = { username_normalized: normalized };
+    if (platform && platform !== 'ALL') filter.platform = platform.toUpperCase();
+
+    const account = await this.accountModel.findOne(filter).lean();
     if (!account) {
       throw new NotFoundException(`Không tìm thấy tài khoản: ${username}`);
     }
@@ -156,31 +215,50 @@ export class AccountsService {
   async updateAccount(
     username: string,
     payload: {
+      platform?: string;
       password?: string;
       email?: string;
       email_password?: string;
       cookie?: string;
       session_token?: string;
       machine_id?: string;
+      phone?: string;
+      coins?: number;
       status?: any;
       health_status?: any;
       custom_metadata?: any;
       tags?: string[];
     },
-    actor: { username: string; role: string }
+    actor: { username: string; role: string },
+    platform?: string
   ) {
     const normalized = UsernameNormalizer.normalize(username);
-    const account = await this.accountModel.findOne({ username_normalized: normalized });
+    const filter: any = { username_normalized: normalized };
+    const targetPlatform = platform || payload.platform;
+    if (targetPlatform && targetPlatform !== 'ALL') filter.platform = targetPlatform.toUpperCase();
+
+    const account = await this.accountModel.findOne(filter);
     if (!account) {
       throw new NotFoundException(`Không tìm thấy tài khoản: ${username}`);
     }
 
     if (payload.password) account.password_enc = this.cryptoService.encrypt(payload.password);
-    if (payload.cookie) account.cookie_enc = this.cryptoService.encrypt(payload.cookie);
-    if (payload.session_token) account.session_token = this.cryptoService.encrypt(payload.session_token);
-    if (payload.email !== undefined) account.email = payload.email;
+    if (payload.cookie) {
+      account.cookie_enc = this.cryptoService.encrypt(payload.cookie);
+      if (account.quality) account.quality.has_cookie = true;
+    }
+    if (payload.session_token) {
+      account.session_token = this.cryptoService.encrypt(payload.session_token);
+      if (account.quality) account.quality.has_token = true;
+    }
+    if (payload.email !== undefined) {
+      account.email = payload.email;
+      if (account.quality) account.quality.has_email = !!payload.email;
+    }
     if (payload.email_password) account.email_password_enc = this.cryptoService.encrypt(payload.email_password);
     if (payload.machine_id !== undefined) account.machine_id = payload.machine_id;
+    if (payload.phone !== undefined) account.phone = payload.phone;
+    if (payload.coins !== undefined) account.coins = Number(payload.coins) || 0;
     if (payload.status) account.status = payload.status;
     if (payload.health_status) account.health_status = payload.health_status;
     if (payload.custom_metadata) account.custom_metadata = { ...account.custom_metadata, ...payload.custom_metadata };
@@ -192,7 +270,8 @@ export class AccountsService {
       action: 'UPDATE_ACCOUNT',
       actor_id: actor.username,
       actor_username: actor.username,
-      details: { username: account.username }
+      platform: account.platform,
+      details: { username: account.username, platform: account.platform }
     });
 
     return this.formatAccount(account, actor.role);
@@ -201,30 +280,45 @@ export class AccountsService {
   // ----------------------------------------------------------------
   // BULK ACTIONS
   // ----------------------------------------------------------------
-  async bulkMarkSold(usernames: string[], actor: { username: string; role: string }, sold_to?: string, order_id?: string, unit_price?: number) {
+  async bulkMarkSold(
+    usernames: string[],
+    actor: { username: string; role: string },
+    sold_to?: string,
+    order_id?: string,
+    unit_price?: number,
+    platform?: string
+  ) {
     const normalized = usernames.map(u => UsernameNormalizer.normalize(u)).filter(Boolean);
     if (normalized.length === 0) return { modified_count: 0 };
 
     const actualSoldTo = sold_to || 'Khách Mua Nhanh';
     const actualOrderId = order_id || `ORD-${Date.now().toString().slice(-6)}`;
+    const numericPrice = Number(unit_price) > 0 ? Number(unit_price) : 5000;
     const timestamp = new Date();
 
+    const filter: any = {
+      username_normalized: { $in: normalized },
+      status: { $nin: ['SOLD', 'TRASH'] }
+    };
+    if (platform && platform !== 'ALL') filter.platform = platform.toUpperCase();
+
     const result = await this.accountModel.updateMany(
-      { username_normalized: { $in: normalized } },
+      filter,
       {
         $set: {
           status: 'SOLD',
           'consumption.sold_to': actualSoldTo,
           'consumption.sold_at': timestamp,
           'consumption.order_id': actualOrderId,
-          'consumption.note': unit_price ? `Đơn giá: ${unit_price.toLocaleString('vi-VN')} đ` : undefined
+          'consumption.unit_price': numericPrice,
+          'consumption.note': `Đơn giá: ${numericPrice.toLocaleString('vi-VN')} đ`
         },
         $push: {
           history: {
             action: 'SOLD',
             actor_id: actor.username,
             timestamp: timestamp,
-            note: `Bán cho: ${actualSoldTo}, Đơn: ${actualOrderId}`
+            note: `Bán cho: ${actualSoldTo}, Đơn: ${actualOrderId}, Giá: ${numericPrice.toLocaleString('vi-VN')} đ`
           }
         }
       }
@@ -234,10 +328,212 @@ export class AccountsService {
       action: 'MARK_SOLD',
       actor_id: actor.username,
       actor_username: actor.username,
-      details: { count: usernames.length, modified_count: result.modifiedCount, sold_to: actualSoldTo, order_id: actualOrderId }
+      platform: platform || 'ALL',
+      details: {
+        count: usernames.length,
+        modified_count: result.modifiedCount,
+        sold_to: actualSoldTo,
+        order_id: actualOrderId,
+        unit_price: numericPrice
+      }
     });
 
-    return { modified_count: result.modifiedCount, order_id: actualOrderId, sold_to: actualSoldTo };
+    return {
+      modified_count: result.modifiedCount,
+      order_id: actualOrderId,
+      sold_to: actualSoldTo,
+      unit_price: numericPrice
+    };
+  }
+
+  // ----------------------------------------------------------------
+  // LOOKUP BULK & DUPLICATE MANAGEMENT & BULK TAG
+  // ----------------------------------------------------------------
+  async lookupBulk(
+    identifiers: string[],
+    platform?: string,
+    user: { username: string; role: string; team?: string } = { username: 'SYSTEM', role: 'VIEWER', team: 'ALL' }
+  ) {
+    const cleanInput = Array.from(
+      new Set((identifiers || []).map(x => String(x || '').trim()).filter(Boolean))
+    );
+    if (cleanInput.length === 0) {
+      return { found: [], not_found: [], total_requested: 0, found_count: 0, not_found_count: 0 };
+    }
+
+    const normalizedList = cleanInput.map(x => UsernameNormalizer.normalize(x)).filter(Boolean);
+    const filter: any = {
+      status: { $ne: 'TRASH' },
+      $or: [
+        { username_normalized: { $in: normalizedList } },
+        { email: { $in: cleanInput } },
+        { phone: { $in: cleanInput } }
+      ]
+    };
+
+    if (platform && platform !== 'ALL') {
+      filter.platform = platform.toUpperCase();
+    }
+    if (user.role !== 'OWNER' && user.role !== 'MANAGER' && user.team && user.team !== 'ALL') {
+      filter['metadata.team'] = user.team;
+    }
+
+    const docs = await this.accountModel.find(filter).limit(2000).lean();
+    const formatted = docs.map((acc: any) => this.formatAccount(acc, user.role));
+
+    const matchedKeys = new Set<string>();
+    for (const acc of docs as any[]) {
+      if (acc.username_normalized) matchedKeys.add(acc.username_normalized);
+      if (acc.username) matchedKeys.add(acc.username.toLowerCase());
+      if (acc.email) matchedKeys.add(String(acc.email).toLowerCase());
+      if (acc.phone) matchedKeys.add(String(acc.phone).toLowerCase());
+    }
+
+    const not_found = cleanInput.filter(item => {
+      const norm = UsernameNormalizer.normalize(item);
+      const lower = item.toLowerCase();
+      return !matchedKeys.has(norm) && !matchedKeys.has(lower);
+    });
+
+    return {
+      found: formatted,
+      not_found,
+      total_requested: cleanInput.length,
+      found_count: formatted.length,
+      not_found_count: not_found.length
+    };
+  }
+
+  async bulkTag(
+    usernames: string[],
+    tags: string[],
+    operation: 'ADD' | 'REMOVE' | 'SET' = 'ADD',
+    platform?: string,
+    actor: { username: string; role: string } = { username: 'SYSTEM', role: 'MANAGER' }
+  ) {
+    const normalized = (usernames || []).map(u => UsernameNormalizer.normalize(u)).filter(Boolean);
+    const cleanTags = (tags || []).map(t => String(t || '').trim()).filter(Boolean);
+    if (normalized.length === 0) return { modified_count: 0 };
+
+    const filter: any = { username_normalized: { $in: normalized } };
+    if (platform && platform !== 'ALL') filter.platform = platform.toUpperCase();
+
+    let updateDoc: any;
+    if (operation === 'REMOVE') {
+      updateDoc = { $pull: { tags: { $in: cleanTags } } };
+    } else if (operation === 'SET') {
+      updateDoc = { $set: { tags: cleanTags } };
+    } else {
+      updateDoc = { $addToSet: { tags: { $each: cleanTags } } };
+    }
+
+    const res = await this.accountModel.updateMany(filter, updateDoc);
+
+    await this.auditService.record({
+      action: 'BULK_TAG_ACCOUNTS',
+      actor_id: actor.username,
+      actor_username: actor.username,
+      platform: platform || 'ALL',
+      details: { count: normalized.length, modified_count: res.modifiedCount, operation, tags: cleanTags }
+    });
+
+    return { modified_count: res.modifiedCount, operation, tags: cleanTags };
+  }
+
+  async scanDuplicates(platform?: string) {
+    const matchFilter: any = { status: { $ne: 'TRASH' } };
+    if (platform && platform !== 'ALL') matchFilter.platform = platform.toUpperCase();
+
+    const [exactDups, crossPlatformOverlaps, taggedDupDocs] = await Promise.all([
+      // Trùng thực sự TRONG CÙNG NỀN TẢNG (platform + username_normalized)
+      this.accountModel.aggregate([
+        { $match: matchFilter },
+        {
+          $group: {
+            _id: { platform: '$platform', username_normalized: '$username_normalized' },
+            count: { $sum: 1 },
+            platforms: { $addToSet: '$platform' },
+            ids: { $push: '$_id' },
+            statuses: { $push: '$status' },
+            username: { $first: '$username' }
+          }
+        },
+        { $match: { count: { $gt: 1 } } },
+        { $sort: { count: -1 } },
+        { $limit: 200 }
+      ]),
+      // Thống kê riêng tài khoản trùng tên giữa các nền tảng khác nhau (KHÔNG phải lỗi duplicate)
+      this.accountModel.aggregate([
+        { $match: matchFilter },
+        {
+          $group: {
+            _id: '$username_normalized',
+            platforms: { $addToSet: '$platform' }
+          }
+        },
+        { $match: { 'platforms.1': { $exists: true } } },
+        { $count: 'total' }
+      ]),
+      this.accountModel.find({
+        ...matchFilter,
+        $or: [
+          { username_normalized: /^dup_/i },
+          { tags: 'fix_failed_duplicate' }
+        ]
+      })
+        .select('username username_normalized platform status tags metadata createdAt')
+        .limit(500)
+        .lean()
+    ]);
+
+    return {
+      duplicate_groups: exactDups.map(g => ({
+        platform: g._id.platform,
+        username: g.username,
+        username_normalized: g._id.username_normalized,
+        count: g.count,
+        platforms: g.platforms,
+        statuses: g.statuses
+      })),
+      isolated_duplicates: taggedDupDocs,
+      total_duplicate_groups: exactDups.length,
+      total_isolated_duplicates: taggedDupDocs.length,
+      cross_platform_shared_usernames: crossPlatformOverlaps[0]?.total || 0
+    };
+  }
+
+  async cleanDuplicates(platform?: string, actor: { username: string; role: string } = { username: 'ADMIN', role: 'OWNER' }) {
+    const matchFilter: any = {
+      status: { $nin: ['TRASH', 'SOLD', 'USED', 'BLACKLISTED'] },
+      $or: [
+        { username_normalized: /^dup_/i },
+        { tags: 'fix_failed_duplicate' }
+      ]
+    };
+    if (platform && platform !== 'ALL') matchFilter.platform = platform.toUpperCase();
+
+    const res = await this.accountModel.updateMany(matchFilter, {
+      $set: { status: 'BLACKLISTED' },
+      $addToSet: { tags: 'duplicate_cleaned' },
+      $push: {
+        history: {
+          action: 'CLEAN_DUPLICATE',
+          actor_id: actor.username,
+          timestamp: new Date(),
+          note: 'Cô lập bản ghi trùng lặp sang BLACKLISTED'
+        }
+      }
+    });
+
+    await this.auditService.record({
+      action: 'CLEAN_DUPLICATES',
+      actor_id: actor.username,
+      actor_username: actor.username,
+      platform: platform || 'ALL',
+      details: { cleaned_count: res.modifiedCount }
+    });
+
+    return { success: true, cleaned_count: res.modifiedCount };
   }
 
   // ----------------------------------------------------------------
@@ -335,15 +631,25 @@ export class AccountsService {
   // CRM & SALES ANALYTICS
   // ----------------------------------------------------------------
   async getCrmStats() {
-    const [totalSold, totalAvailable, customerAgg, recentSold] = await Promise.all([
+    const [totalSold, totalAvailable, revenueAgg, customerAgg, recentSold] = await Promise.all([
       this.accountModel.countDocuments({ status: 'SOLD' }),
       this.accountModel.countDocuments({ status: 'AVAILABLE' }),
       this.accountModel.aggregate([
         { $match: { status: 'SOLD' } },
         {
           $group: {
+            _id: null,
+            total_revenue: { $sum: { $ifNull: ['$consumption.unit_price', 5000] } }
+          }
+        }
+      ]),
+      this.accountModel.aggregate([
+        { $match: { status: 'SOLD' } },
+        {
+          $group: {
             _id: { $ifNull: ['$consumption.sold_to', 'Khách Vãng Lai'] },
             total_purchased: { $sum: 1 },
+            total_spend: { $sum: { $ifNull: ['$consumption.unit_price', 5000] } },
             last_purchased_at: { $max: { $ifNull: ['$consumption.sold_at', '$updatedAt'] } },
             shopee_count: { $sum: { $cond: [{ $eq: ['$platform', 'SHOPEE'] }, 1, 0] } },
             tiktok_count: { $sum: { $cond: [{ $eq: ['$platform', 'TIKTOK'] }, 1, 0] } }
@@ -363,23 +669,27 @@ export class AccountsService {
     const ordersMap = new Map<string, any>();
     recentSold.forEach((acc: any) => {
       const orderId = acc.consumption?.order_id || 'ORD-BAN-LE';
+      const unitPrice = Number(acc.consumption?.unit_price) > 0 ? Number(acc.consumption.unit_price) : 5000;
       if (!ordersMap.has(orderId)) {
         ordersMap.set(orderId, {
           order_id: orderId,
           sold_to: acc.consumption?.sold_to || 'Khách Vãng Lai',
           sold_at: acc.consumption?.sold_at || acc.updatedAt,
           count: 0,
+          unit_price: unitPrice,
+          total_amount: 0,
           platform: acc.platform,
           usernames: []
         });
       }
       const order = ordersMap.get(orderId);
       order.count++;
+      order.total_amount += unitPrice;
       if (order.usernames.length < 5) order.usernames.push(acc.username);
     });
 
     const recentOrders = Array.from(ordersMap.values()).slice(0, 20);
-    const estimatedRevenue = totalSold * 5000;
+    const estimatedRevenue = revenueAgg[0]?.total_revenue ?? (totalSold * 5000);
 
     return {
       total_sold: totalSold,
@@ -392,18 +702,24 @@ export class AccountsService {
         last_purchased_at: c.last_purchased_at,
         shopee_count: c.shopee_count,
         tiktok_count: c.tiktok_count,
-        estimated_spend: c.total_purchased * 5000
+        estimated_spend: c.total_spend || (c.total_purchased * 5000)
       })),
       recent_orders: recentOrders
     };
   }
 
-  async bulkMarkUsed(usernames: string[], actor: { username: string; role: string }, used_for?: string) {
+  async bulkMarkUsed(usernames: string[], actor: { username: string; role: string }, used_for?: string, platform?: string) {
     const normalized = usernames.map(u => UsernameNormalizer.normalize(u)).filter(Boolean);
     if (normalized.length === 0) return { modified_count: 0 };
 
+    const filter: any = {
+      username_normalized: { $in: normalized },
+      status: { $nin: ['SOLD', 'TRASH'] }
+    };
+    if (platform && platform !== 'ALL') filter.platform = platform.toUpperCase();
+
     const result = await this.accountModel.updateMany(
-      { username_normalized: { $in: normalized } },
+      filter,
       {
         $set: { status: 'USED' },
         $push: { history: { action: 'USED', actor_id: actor.username, timestamp: new Date(), note: used_for || 'Used for workflow' } }
@@ -412,18 +728,25 @@ export class AccountsService {
 
     await this.auditService.record({
       action: 'MARK_USED', actor_id: actor.username, actor_username: actor.username,
+      platform: platform || 'ALL',
       details: { count: usernames.length, modified_count: result.modifiedCount, used_for }
     });
 
     return { modified_count: result.modifiedCount };
   }
 
-  async bulkBlacklist(usernames: string[], actor: { username: string; role: string }, note?: string) {
+  async bulkBlacklist(usernames: string[], actor: { username: string; role: string }, note?: string, platform?: string) {
     const normalized = usernames.map(u => UsernameNormalizer.normalize(u)).filter(Boolean);
     if (normalized.length === 0) return { modified_count: 0 };
 
+    const filter: any = {
+      username_normalized: { $in: normalized },
+      status: { $nin: ['SOLD', 'TRASH'] }
+    };
+    if (platform && platform !== 'ALL') filter.platform = platform.toUpperCase();
+
     const result = await this.accountModel.updateMany(
-      { username_normalized: { $in: normalized } },
+      filter,
       {
         $set: { status: 'BLACKLISTED' },
         $push: { history: { action: 'BLACKLISTED', actor_id: actor.username, timestamp: new Date(), note: note || 'Bulk blacklist' } }
@@ -432,6 +755,7 @@ export class AccountsService {
 
     await this.auditService.record({
       action: 'BLACKLIST', actor_id: actor.username, actor_username: actor.username,
+      platform: platform || 'ALL',
       details: { count: usernames.length, modified_count: result.modifiedCount, note }
     });
 
@@ -441,10 +765,13 @@ export class AccountsService {
   // ----------------------------------------------------------------
   // RECYCLE BIN & SOFT DELETE
   // ----------------------------------------------------------------
-  async deleteAccount(username: string, actor: { username: string; role: string }) {
+  async deleteAccount(username: string, actor: { username: string; role: string }, platform?: string) {
     const normalized = UsernameNormalizer.normalize(username);
+    const filter: any = { username_normalized: normalized };
+    if (platform && platform !== 'ALL') filter.platform = platform.toUpperCase();
+
     const account = await this.accountModel.findOneAndUpdate(
-      { username_normalized: normalized },
+      filter,
       {
         $set: { status: 'TRASH', deleted_at: new Date(), deleted_by: actor.username },
         $push: { history: { action: 'MOVE_TO_TRASH', actor_id: actor.username, timestamp: new Date(), note: 'Đã chuyển vào Thùng Rác' } }
@@ -455,18 +782,25 @@ export class AccountsService {
 
     await this.auditService.record({
       action: 'MOVE_TO_TRASH', actor_id: actor.username, actor_username: actor.username,
+      platform: account.platform,
       details: { username: account.username, platform: account.platform }
     });
 
     return { success: true, message: `Đã chuyển tài khoản ${username} vào Thùng Rác` };
   }
 
-  async bulkDelete(usernames: string[], actor: { username: string; role: string }) {
+  async bulkDelete(usernames: string[], actor: { username: string; role: string }, platform?: string) {
     const normalized = usernames.map(u => UsernameNormalizer.normalize(u)).filter(Boolean);
     if (normalized.length === 0) return { deleted_count: 0 };
 
+    const filter: any = {
+      username_normalized: { $in: normalized },
+      status: { $nin: ['SOLD', 'TRASH'] }
+    };
+    if (platform && platform !== 'ALL') filter.platform = platform.toUpperCase();
+
     const result = await this.accountModel.updateMany(
-      { username_normalized: { $in: normalized } },
+      filter,
       {
         $set: { status: 'TRASH', deleted_at: new Date(), deleted_by: actor.username },
         $push: { history: { action: 'BULK_MOVE_TO_TRASH', actor_id: actor.username, timestamp: new Date(), note: 'Chuyển hàng loạt vào Thùng Rác' } }
@@ -475,18 +809,22 @@ export class AccountsService {
 
     await this.auditService.record({
       action: 'BULK_MOVE_TO_TRASH', actor_id: actor.username, actor_username: actor.username,
+      platform: platform || 'ALL',
       details: { count: usernames.length, deleted_count: result.modifiedCount }
     });
 
     return { deleted_count: result.modifiedCount };
   }
 
-  async restoreFromTrash(usernames: string[], actor: { username: string; role: string }) {
+  async restoreFromTrash(usernames: string[], actor: { username: string; role: string }, platform?: string) {
     const normalized = usernames.map(u => UsernameNormalizer.normalize(u)).filter(Boolean);
     if (normalized.length === 0) return { restored_count: 0 };
 
+    const filter: any = { username_normalized: { $in: normalized }, status: 'TRASH' };
+    if (platform && platform !== 'ALL') filter.platform = platform.toUpperCase();
+
     const result = await this.accountModel.updateMany(
-      { username_normalized: { $in: normalized }, status: 'TRASH' },
+      filter,
       {
         $set: { status: 'AVAILABLE' },
         $unset: { deleted_at: 1, deleted_by: 1 },
@@ -496,6 +834,7 @@ export class AccountsService {
 
     await this.auditService.record({
       action: 'RESTORE_FROM_TRASH', actor_id: actor.username, actor_username: actor.username,
+      platform: platform || 'ALL',
       details: { count: usernames.length, restored_count: result.modifiedCount }
     });
 
@@ -518,9 +857,10 @@ export class AccountsService {
   // ----------------------------------------------------------------
   async getAnalyticsSummary() {
     const activeMatch = { status: { $ne: 'TRASH' } };
-    const [statusStats, platformStats, qualityStats, total] = await Promise.all([
+    const [statusStats, platformStats, healthStats, qualityStats, total, rawTotal, topBuyers] = await Promise.all([
       this.accountModel.aggregate([{ $group: { _id: '$status', count: { $sum: 1 } } }]),
       this.accountModel.aggregate([{ $match: activeMatch }, { $group: { _id: '$platform', count: { $sum: 1 } } }]),
+      this.accountModel.aggregate([{ $match: activeMatch }, { $group: { _id: '$health_status', count: { $sum: 1 } } }]),
       this.accountModel.aggregate([
         { $match: activeMatch },
         {
@@ -533,7 +873,21 @@ export class AccountsService {
           }
         }
       ]),
-      this.accountModel.countDocuments(activeMatch)
+      this.accountModel.countDocuments(activeMatch),
+      this.rawAccountModel ? this.rawAccountModel.countDocuments() : Promise.resolve(0),
+      this.accountModel.aggregate([
+        { $match: { status: 'SOLD' } },
+        {
+          $group: {
+            _id: { $ifNull: ['$consumption.sold_to', 'Khách Vãng Lai'] },
+            count: { $sum: 1 },
+            revenue: { $sum: { $ifNull: ['$consumption.unit_price', 5000] } },
+            last_sold_at: { $max: { $ifNull: ['$consumption.sold_at', '$updatedAt'] } }
+          }
+        },
+        { $sort: { count: -1 } },
+        { $limit: 5 }
+      ])
     ]);
 
     const by_status: Record<string, number> = {};
@@ -542,18 +896,36 @@ export class AccountsService {
     const by_platform: Record<string, number> = {};
     platformStats.forEach(p => { by_platform[p._id || 'OTHER'] = p.count; });
 
+    const by_health: Record<string, number> = {};
+    healthStats.forEach(h => { by_health[h._id || 'UNKNOWN'] = h.count; });
+
     const quality = qualityStats[0] || { has_cookie: 0, has_email: 0, has_token: 0, has_password: 0 };
 
     return {
       total,
+      raw_total: rawTotal,
+      available: by_status['AVAILABLE'] || 0,
+      sold: by_status['SOLD'] || 0,
+      used: by_status['USED'] || 0,
+      blacklisted: by_status['BLACKLISTED'] || 0,
+      error: by_status['ERROR'] || 0,
+      trash: by_status['TRASH'] || 0,
       by_status,
       by_platform,
+      platforms: by_platform,
+      by_health,
       quality: {
         has_cookie: quality.has_cookie,
         has_email: quality.has_email,
         has_token: quality.has_token,
         has_password: quality.has_password
-      }
+      },
+      top_buyers: topBuyers.map(b => ({
+        name: b._id,
+        count: b.count,
+        revenue: b.revenue,
+        last_sold_at: b.last_sold_at
+      }))
     };
   }
 
@@ -586,7 +958,11 @@ export class AccountsService {
         'metadata.last_scan_at': now
       };
 
-      if (item.status) setFields.status = item.status;
+      // Chỉ set status trong $set nếu payload chỉ định hợp lệ, ngược lại để trong $setOnInsert (tránh MongoDB Code 40)
+      const ALLOWED_STATUSES = ['AVAILABLE', 'SOLD', 'USED', 'ERROR', 'BLACKLISTED', 'TRASH'];
+      if (item.status && ALLOWED_STATUSES.includes(String(item.status).toUpperCase())) {
+        setFields.status = String(item.status).toUpperCase();
+      }
       if (password_enc) setFields.password_enc = password_enc;
       if (cookie_enc) {
         setFields.cookie_enc = cookie_enc;
@@ -604,19 +980,34 @@ export class AccountsService {
         setFields.email = item.email;
         setFields['quality.has_email'] = true;
       }
+      if (item.recovery_email) setFields.recovery_email = item.recovery_email;
       if (email_password_enc) setFields.email_password_enc = email_password_enc;
       if (item.phone) setFields.phone = item.phone;
       if (item.coins !== undefined) setFields.coins = item.coins;
       if (item.machine_id) setFields.machine_id = item.machine_id;
-      if (item.custom_metadata) setFields.custom_metadata = item.custom_metadata;
-      if (item.raw) setFields.raw = item.raw;
+      if (item.custom_metadata && typeof item.custom_metadata === 'object') {
+        for (const [k, v] of Object.entries(item.custom_metadata)) {
+          if (v !== undefined && v !== null && k !== 'mail_oauth2' && k !== 'check_response') {
+            setFields[`custom_metadata.${k}`] = v;
+          }
+        }
+      }
+      if (item.raw) {
+        setFields.raw = item.raw;
+        const rawText = typeof item.raw === 'string' ? item.raw : (item.raw.raw_text || JSON.stringify(item.raw));
+        if (rawText) setFields.raw_enc = this.cryptoService.encrypt(rawText);
+      }
+
+      const setOnInsertFields: any = {
+        'metadata.first_scan_at': now
+      };
+      if (!item.status) {
+        setOnInsertFields.status = 'AVAILABLE';
+      }
 
       const updateDoc: any = {
         $set: setFields,
-        $setOnInsert: {
-          status: item.status || 'AVAILABLE',
-          'metadata.first_scan_at': now
-        }
+        $setOnInsert: setOnInsertFields
       };
 
       if (item.tags && item.tags.length > 0) {
@@ -625,7 +1016,12 @@ export class AccountsService {
 
       bulkOps.push({
         updateOne: {
-          filter: { platform: targetPlatform, username_normalized: normalized },
+          // Bảo vệ tài khoản SOLD / USED không bị ghi đè khi nạp lại
+          filter: {
+            platform: targetPlatform,
+            username_normalized: normalized,
+            status: { $nin: ['SOLD', 'USED'] }
+          },
           update: updateDoc,
           upsert: true
         }
@@ -635,9 +1031,14 @@ export class AccountsService {
     let inserted = 0;
     let updated = 0;
     if (bulkOps.length > 0) {
-      const res = await this.accountModel.bulkWrite(bulkOps, { ordered: false });
-      inserted = res.upsertedCount || 0;
-      updated = res.modifiedCount || 0;
+      try {
+        const res = await this.accountModel.bulkWrite(bulkOps, { ordered: false });
+        inserted = res.upsertedCount || 0;
+        updated = res.modifiedCount || 0;
+      } catch (bulkErr: any) {
+        inserted = bulkErr.result?.nUpserted || bulkErr.result?.upsertedCount || 0;
+        updated = bulkErr.result?.nModified || bulkErr.result?.modifiedCount || 0;
+      }
     }
 
     await this.auditService.record({
@@ -651,43 +1052,473 @@ export class AccountsService {
   }
 
   // ----------------------------------------------------------------
+  // FARM MATRIX: Real MongoDB aggregation by machine_id
+  // ----------------------------------------------------------------
+  async getFarmMachines(platform?: string) {
+    const matchFilter: any = {
+      status: { $ne: 'TRASH' },
+      machine_id: { $nin: [null, ''] }
+    };
+    if (platform && platform !== 'ALL') matchFilter.platform = platform.toUpperCase();
+
+    const groups = await this.accountModel.aggregate([
+      { $match: matchFilter },
+      {
+        $group: {
+          _id: { $toUpper: { $trim: { input: '$machine_id' } } },
+          total_accounts: { $sum: 1 },
+          available: { $sum: { $cond: [{ $eq: ['$status', 'AVAILABLE'] }, 1, 0] } },
+          live: { $sum: { $cond: [{ $eq: ['$health_status', 'LIVE'] }, 1, 0] } },
+          sold: { $sum: { $cond: [{ $eq: ['$status', 'SOLD'] }, 1, 0] } },
+          error: { $sum: { $cond: [{ $eq: ['$status', 'ERROR'] }, 1, 0] } },
+          with_cookie: { $sum: { $cond: [{ $or: ['$quality.has_cookie', { $ne: [{ $ifNull: ['$cookie_enc', ''] }, ''] }] }, 1, 0] } },
+          platforms: { $addToSet: '$platform' },
+          last_scan_at: { $max: '$metadata.last_scan_at' }
+        }
+      },
+      { $sort: { total_accounts: -1 } },
+      { $limit: 200 }
+    ]);
+
+    return {
+      total_machines: groups.length,
+      total_assigned_accounts: groups.reduce((acc, g) => acc + g.total_accounts, 0),
+      machines: groups.map(g => ({
+        machine_id: g._id,
+        total_accounts: g.total_accounts,
+        available: g.available,
+        live: g.live,
+        sold: g.sold,
+        error: g.error,
+        with_cookie: g.with_cookie,
+        platforms: g.platforms || [],
+        last_scan_at: g.last_scan_at
+      }))
+    };
+  }
+
+  // ----------------------------------------------------------------
+  // ECOSYSTEM V2.5 OVERVIEW TELEMETRY (Shopee, Outlook Vault, TikTok, FB, Mail, Integrity)
+  // ----------------------------------------------------------------
+  async getEcosystemOverview() {
+    const activeMatch = { status: { $ne: 'TRASH' } };
+    const db = this.accountModel.db;
+
+    const [
+      shopeeAgg,
+      tiktokAgg,
+      facebookAgg,
+      mailAgg,
+      totalHotmails,
+      oauthTokensTotal,
+      tokensActive,
+      tokensExpired,
+      ivsReadyWithToken,
+      shopeeWithCookie,
+      tiktokWithCookie,
+      corruptedActive,
+      quarantinedJunk,
+      mergedDuplicates
+    ] = await Promise.all([
+      this.accountModel.aggregate([
+        { $match: { ...activeMatch, platform: 'SHOPEE' } },
+        {
+          $group: {
+            _id: null,
+            total: { $sum: 1 },
+            available: { $sum: { $cond: [{ $eq: ['$status', 'AVAILABLE'] }, 1, 0] } },
+            live: { $sum: { $cond: [{ $eq: ['$health_status', 'LIVE'] }, 1, 0] } },
+            ivs_pending: { $sum: { $cond: [{ $eq: ['$health_status', 'IVS_PENDING'] }, 1, 0] } },
+            soft_dead: { $sum: { $cond: [{ $eq: ['$health_status', 'SOFT_DEAD'] }, 1, 0] } },
+            dead: { $sum: { $cond: [{ $eq: ['$health_status', 'DEAD'] }, 1, 0] } },
+            unknown: { $sum: { $cond: [{ $in: ['$health_status', ['UNKNOWN', null]] }, 1, 0] } }
+          }
+        }
+      ]),
+      this.accountModel.aggregate([
+        { $match: { ...activeMatch, platform: 'TIKTOK' } },
+        {
+          $group: {
+            _id: null,
+            total: { $sum: 1 },
+            available: { $sum: { $cond: [{ $eq: ['$status', 'AVAILABLE'] }, 1, 0] } },
+            live: { $sum: { $cond: [{ $eq: ['$health_status', 'LIVE'] }, 1, 0] } },
+            dead: { $sum: { $cond: [{ $eq: ['$health_status', 'DEAD'] }, 1, 0] } }
+          }
+        }
+      ]),
+      this.accountModel.aggregate([
+        { $match: { ...activeMatch, platform: 'FACEBOOK' } },
+        {
+          $group: {
+            _id: null,
+            total: { $sum: 1 },
+            available: { $sum: { $cond: [{ $eq: ['$status', 'AVAILABLE'] }, 1, 0] } }
+          }
+        }
+      ]),
+      this.accountModel.aggregate([
+        { $match: { ...activeMatch, platform: 'MAIL' } },
+        {
+          $group: {
+            _id: null,
+            total: { $sum: 1 },
+            available: { $sum: { $cond: [{ $eq: ['$status', 'AVAILABLE'] }, 1, 0] } },
+            dead: { $sum: { $cond: [{ $eq: ['$health_status', 'DEAD'] }, 1, 0] } }
+          }
+        }
+      ]),
+      this.accountModel.countDocuments({
+        ...activeMatch,
+        email: { $regex: /@(hotmail|outlook|live)\./i }
+      }),
+      this.accountModel.countDocuments({
+        ...activeMatch,
+        'custom_metadata.mail_oauth2.refresh_token': { $exists: true, $nin: [null, ''] }
+      }),
+      this.accountModel.countDocuments({
+        ...activeMatch,
+        mail_health_status: 'TOKEN_ACTIVE'
+      }),
+      this.accountModel.countDocuments({
+        ...activeMatch,
+        mail_health_status: 'TOKEN_EXPIRED'
+      }),
+      this.accountModel.countDocuments({
+        platform: 'SHOPEE',
+        health_status: 'IVS_PENDING',
+        status: { $nin: ['SOLD', 'USED', 'TRASH'] },
+        'custom_metadata.mail_oauth2.refresh_token': { $exists: true, $nin: [null, ''] }
+      }),
+      this.accountModel.countDocuments({
+        ...activeMatch,
+        platform: 'SHOPEE',
+        $or: [{ 'quality.has_cookie': true }, { cookie_enc: { $nin: [null, ''] } }, { shopee_cookies_enc: { $nin: [null, ''] } }]
+      }),
+      this.accountModel.countDocuments({
+        ...activeMatch,
+        platform: 'TIKTOK',
+        $or: [{ 'quality.has_cookie': true }, { cookie_enc: { $nin: [null, ''] } }]
+      }),
+      this.accountModel.countDocuments(PlatformRules.getCorruptedMongoFilter('ALL', false)),
+      db.collection('quarantine_junk_accounts').countDocuments({}).catch(() => 0),
+      db.collection('quarantine_merged_duplicates').countDocuments({}).catch(() => 0)
+    ]);
+
+    const sp = shopeeAgg[0] || { total: 0, available: 0, live: 0, ivs_pending: 0, soft_dead: 0, dead: 0, unknown: 0 };
+    const tt = tiktokAgg[0] || { total: 0, available: 0, live: 0, dead: 0 };
+    const fb = facebookAgg[0] || { total: 0, available: 0 };
+    const ml = mailAgg[0] || { total: 0, available: 0, dead: 0 };
+
+    return {
+      ecosystem_version: '2.5.0',
+      database: db.name,
+      shopee: {
+        total: sp.total,
+        available: sp.available,
+        live: sp.live,
+        ivs_pending: sp.ivs_pending,
+        soft_dead: sp.soft_dead,
+        dead: sp.dead,
+        unknown: sp.unknown,
+        with_cookie: shopeeWithCookie
+      },
+      mail_vault: {
+        total_hotmails: totalHotmails,
+        oauth2_tokens_total: oauthTokensTotal,
+        tokens_active: tokensActive,
+        tokens_expired: tokensExpired,
+        ivs_ready_to_unlock_with_token: ivsReadyWithToken,
+        pending_harvest: Math.max(0, totalHotmails - oauthTokensTotal)
+      },
+      tiktok: {
+        total: tt.total,
+        available: tt.available,
+        live: tt.live,
+        dead: tt.dead,
+        unknown: Math.max(0, tt.total - tt.live - tt.dead),
+        with_cookie: tiktokWithCookie
+      },
+      facebook: {
+        total: fb.total,
+        available: fb.available
+      },
+      mail: {
+        total: ml.total,
+        available: ml.available,
+        dead: ml.dead
+      },
+      integrity: {
+        corrupted_active: corruptedActive,
+        quarantined_junk: quarantinedJunk,
+        merged_duplicates: mergedDuplicates
+      }
+    };
+  }
+
+  // ----------------------------------------------------------------
+  // MAIL VAULT API (ARMS-E11/E14: For batch_mail_harvest & mmo-automation-suite)
+  // ----------------------------------------------------------------
+  async getMailVaultPending(params: { target?: string; limit?: number }, user: { role: string }) {
+    const target = (params.target || 'ivs_pending').toLowerCase();
+    const limit = Math.min(Math.max(Number(params.limit) || 20, 1), 200);
+
+    const query: any = {
+      status: { $nin: ['SOLD', 'USED', 'TRASH'] },
+      email: { $regex: /@(hotmail|outlook|live)\./i }
+    };
+
+    if (target === 'ivs_with_token') {
+      query.platform = 'SHOPEE';
+      query.health_status = 'IVS_PENDING';
+      query['custom_metadata.mail_oauth2.refresh_token'] = { $exists: true, $nin: [null, ''] };
+    } else if (target === 'all_hotmails') {
+      query['custom_metadata.mail_oauth2.refresh_token'] = { $exists: false };
+    } else {
+      query.platform = 'SHOPEE';
+      query.health_status = 'IVS_PENDING';
+      query['custom_metadata.mail_oauth2.refresh_token'] = { $exists: false };
+    }
+
+    const [total_pending, docs] = await Promise.all([
+      this.accountModel.countDocuments(query),
+      this.accountModel.find(query).limit(limit).lean()
+    ]);
+
+    return {
+      target,
+      total_pending,
+      returned: docs.length,
+      accounts: docs.map(d => this.formatAccount(d, user.role))
+    };
+  }
+
+  async reportMailVaultToken(
+    body: {
+      username: string;
+      platform?: string;
+      refresh_token?: string;
+      scope?: string;
+      recovery_email?: string;
+      mail_health_status?: string;
+      unlocked_live?: boolean;
+      fresh_cookies?: string;
+    },
+    actor: { username: string; role: string }
+  ) {
+    if (!body.username) {
+      throw new BadRequestException('username là bắt buộc');
+    }
+    const normalized = UsernameNormalizer.normalize(body.username);
+    const filter: any = {
+      username_normalized: normalized,
+      status: { $nin: ['SOLD', 'USED'] }
+    };
+    if (body.platform) {
+      filter.platform = body.platform.toUpperCase();
+    }
+
+    const now = new Date();
+    const setFields: any = {};
+
+    if (body.refresh_token) {
+      setFields['custom_metadata.mail_oauth2'] = {
+        refresh_token: body.refresh_token,
+        scope: body.scope || 'offline_access https://graph.microsoft.com/Mail.Read',
+        harvested_at: now.toISOString(),
+        reported_by: actor.username
+      };
+      setFields.mail_health_status = body.mail_health_status || 'TOKEN_ACTIVE';
+    } else if (body.mail_health_status) {
+      setFields.mail_health_status = body.mail_health_status;
+    }
+
+    if (body.recovery_email) {
+      setFields.recovery_email = body.recovery_email.trim();
+    }
+
+    if (body.unlocked_live) {
+      setFields.health_status = 'LIVE';
+      setFields.status = 'AVAILABLE';
+      setFields.data_layer = 'CORE';
+      setFields.legacy_unverified = false;
+      setFields.health_checked_at = now;
+      if (body.fresh_cookies) {
+        const encCk = this.cryptoService.encrypt(body.fresh_cookies);
+        setFields.cookie_enc = encCk;
+        setFields.shopee_cookies_enc = encCk;
+        setFields['quality.has_cookie'] = true;
+      }
+    }
+
+    const res = await this.accountModel.updateOne(filter, {
+      $set: setFields,
+      $push: {
+        history: {
+          action: body.unlocked_live ? 'MAIL_VAULT_IVS_UNLOCKED' : 'MAIL_VAULT_TOKEN_UPDATE',
+          actor_id: actor.username,
+          timestamp: now,
+          note: `mail_health=${setFields.mail_health_status || 'N/A'}`
+        }
+      }
+    });
+
+    return {
+      updated: res.modifiedCount > 0,
+      matched: res.matchedCount,
+      protected_skip: res.matchedCount === 0
+    };
+  }
+
+  // ----------------------------------------------------------------
+  // ATOMIC EXCHANGE AUTO-FULFILLMENT API (ARMS-E19 — Zero Double-Spend)
+  // ----------------------------------------------------------------
+  async fulfillExchangeOrder(
+    body: {
+      platform?: string;
+      quantity: number;
+      sold_to: string;
+      order_id?: string;
+      unit_price?: number;
+      only_live?: boolean;
+      has_cookie?: boolean;
+      min_coins?: number;
+      tags?: string[];
+    },
+    actor: { username: string; role: string }
+  ) {
+    const qty = Math.floor(Number(body.quantity) || 0);
+    if (qty < 1 || qty > 500) {
+      throw new BadRequestException('quantity phải từ 1 đến 500 tài khoản mỗi lệnh khớp');
+    }
+    const soldTo = (body.sold_to || '').trim();
+    if (!soldTo) {
+      throw new BadRequestException('sold_to (khách hàng / kênh bán) là bắt buộc');
+    }
+
+    const platform = (body.platform || 'SHOPEE').toUpperCase();
+    const orderId = (body.order_id || `ORD-${Date.now()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`).trim();
+    const unitPrice = Math.max(0, Number(body.unit_price) || 0);
+
+    const baseFilter: any = {
+      platform,
+      status: 'AVAILABLE'
+    };
+    if (body.only_live) baseFilter.health_status = 'LIVE';
+    if (body.has_cookie) {
+      baseFilter.$or = [
+        { 'quality.has_cookie': true },
+        { cookie_enc: { $nin: [null, ''] } },
+        { shopee_cookies_enc: { $nin: [null, ''] } }
+      ];
+    }
+    if (typeof body.min_coins === 'number' && body.min_coins > 0) {
+      baseFilter.coins = { $gte: body.min_coins };
+    }
+    if (Array.isArray(body.tags) && body.tags.length > 0) {
+      baseFilter.tags = { $all: body.tags };
+    }
+
+    const now = new Date();
+    const fulfilledDocs: any[] = [];
+
+    // Atomic per-document claim via findOneAndUpdate guarantees ZERO double-spend under concurrent orders
+    for (let i = 0; i < qty; i++) {
+      const claimed = await this.accountModel.findOneAndUpdate(
+        baseFilter,
+        {
+          $set: {
+            status: 'SOLD',
+            consumption: {
+              sold_to: soldTo,
+              order_id: orderId,
+              unit_price: unitPrice,
+              sold_at: now,
+              sold_by: actor.username
+            }
+          },
+          $push: {
+            history: {
+              action: 'EXCHANGE_AUTO_FULFILL',
+              actor_id: actor.username,
+              timestamp: now,
+              note: `Khớp lệnh ${orderId} cho ${soldTo} (giá ${unitPrice})`
+            }
+          }
+        },
+        {
+          new: true,
+          sort: { coins: -1, updatedAt: -1 }
+        }
+      ).lean();
+
+      if (!claimed) break;
+      fulfilledDocs.push(claimed);
+    }
+
+    await this.auditService.record({
+      action: 'EXCHANGE_FULFILL_ORDER',
+      actor_id: actor.username,
+      actor_username: actor.username,
+      platform,
+      details: {
+        order_id: orderId,
+        sold_to: soldTo,
+        requested: qty,
+        fulfilled: fulfilledDocs.length,
+        unit_price: unitPrice,
+        total_amount: unitPrice * fulfilledDocs.length
+      }
+    });
+
+    return {
+      order_id: orderId,
+      platform,
+      sold_to: soldTo,
+      requested: qty,
+      fulfilled: fulfilledDocs.length,
+      unit_price: unitPrice,
+      total_amount: unitPrice * fulfilledDocs.length,
+      fulfilled_at: now.toISOString(),
+      accounts: fulfilledDocs.map(d => this.formatAccount(d, actor.role))
+    };
+  }
+
+  // ----------------------------------------------------------------
   // FORMAT ACCOUNT DTO FOR CLIENT
   // ----------------------------------------------------------------
   private formatAccount(account: any, role: string) {
-    let password = '';
-    let cookie = '';
-    let token = '';
-    let email_password = '';
-    let session_token = '';
+    const canViewSecrets = role === 'OWNER' || role === 'MANAGER' || role === 'MEMBER';
 
-    if (role === 'OWNER' || role === 'MANAGER' || role === 'MEMBER') {
-      if (account.password_enc) password = this.cryptoService.decrypt(account.password_enc);
-      if (account.cookie_enc) cookie = this.cryptoService.decrypt(account.cookie_enc);
-      if (account.token_enc) token = this.cryptoService.decrypt(account.token_enc);
-      if (account.email_password_enc) email_password = this.cryptoService.decrypt(account.email_password_enc);
-      if (account.session_token) {
-        try {
-          session_token = this.cryptoService.decrypt(account.session_token);
-        } catch {
-          session_token = account.session_token;
-        }
-      }
-    }
+    const password = canViewSecrets ? this.safeDecrypt(account.password_enc) : '';
+    const cookie = canViewSecrets ? this.safeDecrypt(account.cookie_enc) : '';
+    const token = canViewSecrets ? this.safeDecrypt(account.token_enc) : '';
+    const email_password = canViewSecrets ? this.safeDecrypt(account.email_password_enc) : '';
+    const session_token = canViewSecrets
+      ? (this.safeDecrypt(account.session_token) || account.session_token || '')
+      : '';
 
     return {
       _id: account._id,
       username: account.username,
       platform: account.platform,
+      data_layer: account.data_layer || 'CORE',
+      legacy_unverified: !!account.legacy_unverified,
       machine_id: account.machine_id,
       phone: account.phone || '',
       coins: account.coins,
       email: account.email,
+      recovery_email: account.recovery_email || account.custom_metadata?.recovery_email || '',
+      mail_health_status: account.mail_health_status || '',
       status: account.status,
       health_status: account.health_status,
+      health_checked_at: account.health_checked_at || null,
       quality: account.quality || {},
       metadata: account.metadata || {},
       custom_metadata: account.custom_metadata || {},
-      raw: account.raw || null,
+      consumption: account.consumption || null,
+      sales_metadata: account.consumption || null,
+      raw: canViewSecrets ? (account.raw || null) : null,
       tags: account.tags || [],
       createdAt: account.createdAt,
       updatedAt: account.updatedAt,

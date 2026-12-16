@@ -24,6 +24,16 @@ export class GoogleSheetsController {
       throw new BadRequestException('Invalid payload. Missing spreadsheetId, spreadsheetName, or tabs.');
     }
 
+    // Fast health-check ping from Google Apps Script `testConnection()` without creating empty .xlsx or dummy batches
+    if (tabs.length === 0) {
+      return {
+        ok: true,
+        status: 'CONNECTED',
+        summary: { receivedTabs: 0, receivedRows: 0, acceptedRows: 0, rejectedRows: 0 },
+        message: 'ARMS Enterprise V2.5 API & API Key verified successfully!'
+      };
+    }
+
     // Create ExcelJS workbook
     const workbook = new ExcelJS.Workbook();
     const existingNames = new Set<string>();
@@ -155,7 +165,7 @@ export class GoogleSheetsController {
   private verifyAuthentication(headers: Record<string, string>, body: any) {
     const signatureHeader = headers['x-arms-signature'];
     const timestampHeader = headers['x-arms-timestamp'];
-    const apiKeyHeader = headers['x-arms-api-key'];
+    const apiKeyHeader = headers['x-arms-api-key'] || headers['x-arms-service-key'];
 
     const hmacSecret = process.env.ARMS_HMAC_SECRET;
     const apiKey = process.env.ARMS_API_KEY;

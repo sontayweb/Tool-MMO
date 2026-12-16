@@ -3,6 +3,7 @@ import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { IUser, IAccount } from '@arms/shared';
 import { AuditService } from '../audit/audit.service.js';
+import { hashPasswordScrypt } from '../auth/auth.service.js';
 
 @Injectable()
 export class UsersService {
@@ -48,7 +49,7 @@ export class UsersService {
 
     const doc = await this.userModel.create({
       username: cleanUsername,
-      password_hash: payload.password,
+      password_hash: hashPasswordScrypt(payload.password),
       role: payload.role || 'MEMBER',
       team: payload.team || 'ALL',
       display_name: payload.display_name || cleanUsername,
@@ -93,7 +94,7 @@ export class UsersService {
       throw new NotFoundException('Không tìm thấy người dùng');
     }
 
-    if (payload.password) user.password_hash = payload.password;
+    if (payload.password) user.password_hash = hashPasswordScrypt(payload.password);
     if (payload.role) user.role = payload.role;
     if (payload.team) user.team = payload.team;
     if (payload.display_name) user.display_name = payload.display_name;
@@ -101,13 +102,18 @@ export class UsersService {
 
     await user.save();
 
+    const safeChanges = {
+      ...payload,
+      ...(payload.password ? { password: '[REDACTED]' } : {})
+    };
+
     await this.auditService.record({
       action: 'USER_UPDATED',
       actor_id: actor.username,
       actor_username: actor.username,
       details: {
         target_user: user.username,
-        changes: payload
+        changes: safeChanges
       }
     });
 

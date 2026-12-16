@@ -49,27 +49,38 @@ export class AuditService {
     }
   }
 
+  private escapeRegExp(str: string): string {
+    return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
   async getLogs(query: AuditQueryParams = {}) {
-    const limit = query.limit || 100;
-    const skip = query.skip || 0;
+    const limit = Math.min(Math.max(Number(query.limit) || 100, 1), 500);
+    const skip = Math.max(Number(query.skip) || 0, 0);
     const filter: any = {};
+    const andClauses: any[] = [];
 
     if (query.action && query.action !== 'ALL') {
       filter.action = query.action;
     }
     if (query.actor) {
-      filter.$or = [
-        { actor_username: { $regex: query.actor, $options: 'i' } },
-        { actor_id: { $regex: query.actor, $options: 'i' } }
-      ];
+      const safeActor = this.escapeRegExp(query.actor);
+      andClauses.push({
+        $or: [
+          { actor_username: { $regex: safeActor, $options: 'i' } },
+          { actor_id: { $regex: safeActor, $options: 'i' } }
+        ]
+      });
     }
     if (query.platform && query.platform !== 'ALL') {
-      const platRegex = new RegExp(`^${query.platform}$`, 'i');
-      filter.$or = filter.$or || [];
-      filter.$or.push(
-        { 'details.platform': platRegex },
-        { target_type: platRegex }
-      );
+      const safePlat = this.escapeRegExp(query.platform);
+      const platRegex = new RegExp(`^${safePlat}$`, 'i');
+      andClauses.push({
+        $or: [
+          { platform: platRegex },
+          { 'details.platform': platRegex },
+          { target_type: platRegex }
+        ]
+      });
     }
     if (query.target_type && query.target_type !== 'ALL') {
       filter.target_type = query.target_type;
@@ -84,7 +95,7 @@ export class AuditService {
       }
     }
     if (query.search) {
-      const s = query.search;
+      const s = this.escapeRegExp(query.search);
       const searchOr = [
         { action: { $regex: s, $options: 'i' } },
         { actor_username: { $regex: s, $options: 'i' } },
@@ -94,12 +105,10 @@ export class AuditService {
         { 'details.file_name': { $regex: s, $options: 'i' } },
         { 'details.category': { $regex: s, $options: 'i' } }
       ];
-      if (filter.$or) {
-        filter.$and = [{ $or: filter.$or }, { $or: searchOr }];
-        delete filter.$or;
-      } else {
-        filter.$or = searchOr;
-      }
+      andClauses.push({ $or: searchOr });
+    }
+    if (andClauses.length > 0) {
+      filter.$and = andClauses;
     }
 
     const total = await this.auditModel.countDocuments(filter);
@@ -122,9 +131,10 @@ export class AuditService {
       auditFilter.action = query.action;
     }
     if (query.actor) {
+      const safeActor = this.escapeRegExp(query.actor);
       auditFilter.$or = [
-        { actor_username: { $regex: query.actor, $options: 'i' } },
-        { actor_id: { $regex: query.actor, $options: 'i' } }
+        { actor_username: { $regex: safeActor, $options: 'i' } },
+        { actor_id: { $regex: safeActor, $options: 'i' } }
       ];
     }
     if (query.date_from || query.date_to) {
@@ -149,7 +159,7 @@ export class AuditService {
     if (this.connection.models['ScanBatch']) {
       const batchFilter: any = {};
       if (query.actor) {
-        batchFilter.managed_by = { $regex: query.actor, $options: 'i' };
+        batchFilter.managed_by = { $regex: this.escapeRegExp(query.actor), $options: 'i' };
       }
       batches = await this.connection.models['ScanBatch'].find(batchFilter)
         .sort({ createdAt: -1 })
@@ -231,7 +241,7 @@ export class AuditService {
           total_rows: b.total_rows || 0,
           valid_rows: b.valid_rows || 0,
           error_rows: b.error_rows || 0,
-          duplicate_rows: b.duplicate_rows || 0
+          duplicate_rows: b.duplicate_accounts || b.duplicate_rows || 0
         },
         target: `File: ${b.file_name}`
       });

@@ -13,11 +13,28 @@ export class AccountsExportService {
     private readonly auditService: AuditService
   ) {}
 
+  private escapeRegExp(str: string): string {
+    return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  private safeDecrypt(encrypted?: string): string {
+    if (!encrypted) return '';
+    try {
+      return this.cryptoService.decrypt(encrypted);
+    } catch {
+      return '';
+    }
+  }
+
   async exportExcelStream(
     query: {
       platform?: string;
       machine_id?: string;
       status?: string;
+      health_status?: string;
+      data_layer?: string;
+      only_live?: string;
+      limit?: number;
       source_file?: string;
       source_sheet?: string;
       managed_by?: string;
@@ -48,6 +65,14 @@ export class AccountsExportService {
     } else {
       filter.status = { $ne: 'TRASH' };
     }
+    if (query.health_status && query.health_status !== 'ALL') {
+      filter.health_status = query.health_status;
+    } else if (query.only_live === 'true') {
+      filter.health_status = 'LIVE';
+    }
+    if (query.data_layer && query.data_layer !== 'ALL') {
+      filter.data_layer = query.data_layer;
+    }
     if (query.source_file) filter['metadata.source_file'] = query.source_file;
     if (query.source_sheet) filter['metadata.source_sheet'] = query.source_sheet;
     if (query.managed_by) filter['metadata.managed_by'] = query.managed_by;
@@ -56,16 +81,23 @@ export class AccountsExportService {
     if (query.date_from || query.date_to) {
       filter['metadata.last_scan_at'] = {};
       if (query.date_from) filter['metadata.last_scan_at'].$gte = new Date(query.date_from);
-      if (query.date_to) filter['metadata.last_scan_at'].$lte = new Date(query.date_to);
+      if (query.date_to) {
+        const endDate = new Date(query.date_to);
+        if (query.date_to.length <= 10) endDate.setHours(23, 59, 59, 999);
+        filter['metadata.last_scan_at'].$lte = endDate;
+      }
     }
 
     if (query.search) {
+      const escaped = this.escapeRegExp(query.search.trim());
       filter.$or = [
-        { username: { $regex: query.search, $options: 'i' } },
-        { email: { $regex: query.search, $options: 'i' } },
-        { 'metadata.notes': { $regex: query.search, $options: 'i' } },
-        { 'metadata.source_file': { $regex: query.search, $options: 'i' } },
-        { 'metadata.source_sheet': { $regex: query.search, $options: 'i' } }
+        { username: { $regex: escaped, $options: 'i' } },
+        { email: { $regex: escaped, $options: 'i' } },
+        { phone: { $regex: escaped, $options: 'i' } },
+        { 'consumption.sold_to': { $regex: escaped, $options: 'i' } },
+        { 'metadata.notes': { $regex: escaped, $options: 'i' } },
+        { 'metadata.source_file': { $regex: escaped, $options: 'i' } },
+        { 'metadata.source_sheet': { $regex: escaped, $options: 'i' } }
       ];
     }
 
@@ -84,7 +116,9 @@ export class AccountsExportService {
       } else if (corruptedFilter.$or) {
         filter.$and.push({ $or: corruptedFilter.$or });
       }
-      delete filter.status;
+      if (!query.status || query.status === 'ALL') {
+        filter.status = { $ne: 'TRASH' };
+      }
     } else if (query.data_quality === 'missing_core') {
       const missingFilter = PlatformRules.getMissingCoreMongoFilter(query.platform);
       if (!filter.$and) filter.$and = [];
@@ -127,12 +161,16 @@ export class AccountsExportService {
       { header: 'Nền Tảng', key: 'platform', width: 12 },
       { header: 'Username / Tên Đăng Nhập', key: 'username', width: 25 },
       { header: 'Mật Khẩu', key: 'password', width: 22 },
+      { header: 'Số Điện Thoại', key: 'phone', width: 16 },
       { header: 'Email Gốc', key: 'email', width: 30 },
       { header: 'Pass Mail', key: 'email_password', width: 20 },
       { header: 'Cookie Phiên', key: 'cookie', width: 45 },
       { header: 'Token Phiên', key: 'token', width: 30 },
+      { header: 'Xu (Coins)', key: 'coins', width: 12 },
       { header: 'Mã Máy / Device', key: 'machine_id', width: 15 },
       { header: 'Trạng Thái', key: 'status', width: 16 },
+      { header: 'Sức Khỏe', key: 'health_status', width: 14 },
+      { header: 'Tags', key: 'tags', width: 24 },
       { header: 'File Nguồn', key: 'source_file', width: 28 },
       { header: 'Tab Nguồn', key: 'source_sheet', width: 20 },
       { header: 'Ngày Quét', key: 'last_scan', width: 16 },
@@ -149,7 +187,11 @@ export class AccountsExportService {
     headerRow.alignment = { vertical: 'middle', horizontal: 'center' };
     headerRow.commit();
 
-    const cursor = this.accountModel.find(filter).sort({ createdAt: -1 }).cursor();
+    let mongooseQuery = this.accountModel.find(filter).sort({ createdAt: -1 });
+    if (query.limit && Number(query.limit) > 0) {
+      mongooseQuery = mongooseQuery.limit(Number(query.limit));
+    }
+    const cursor = mongooseQuery.cursor();
     let index = 1;
 
     for await (const doc of cursor) {
@@ -159,10 +201,10 @@ export class AccountsExportService {
       let emailPass = '';
 
       if (user.role === 'OWNER' || user.role === 'MANAGER' || user.role === 'MEMBER') {
-        if (doc.password_enc) pass = this.cryptoService.decrypt(doc.password_enc);
-        if (doc.cookie_enc) cookie = this.cryptoService.decrypt(doc.cookie_enc);
-        if (doc.token_enc) token = this.cryptoService.decrypt(doc.token_enc);
-        if (doc.email_password_enc) emailPass = this.cryptoService.decrypt(doc.email_password_enc);
+        pass = this.safeDecrypt(doc.password_enc);
+        cookie = this.safeDecrypt(doc.cookie_enc);
+        token = this.safeDecrypt(doc.token_enc) || this.safeDecrypt(doc.session_token);
+        emailPass = this.safeDecrypt(doc.email_password_enc);
       }
 
       const row = worksheet.addRow({
@@ -170,12 +212,16 @@ export class AccountsExportService {
         platform: doc.platform || 'OTHER',
         username: doc.username || '',
         password: pass,
+        phone: doc.phone || '',
         email: doc.email || '',
         email_password: emailPass,
         cookie: cookie,
         token: token,
+        coins: doc.coins ?? '',
         machine_id: doc.machine_id || '',
         status: doc.status || 'AVAILABLE',
+        health_status: doc.health_status || 'UNKNOWN',
+        tags: Array.isArray(doc.tags) ? doc.tags.join(', ') : '',
         source_file: doc.metadata?.source_file || '',
         source_sheet: doc.metadata?.source_sheet || '',
         last_scan: doc.metadata?.last_scan_at ? new Date(doc.metadata.last_scan_at).toISOString().slice(0, 10) : '',

@@ -30,14 +30,8 @@ export type TabType =
   | 'ingress'
   | 'import'
   | 'lookup'
-  | 'exports'
-  | 'backups'
-  | 'apikeys'
-  | 'teams'
-  | 'systemlogs'
-  | 'farm'
-  | 'crm'
-  | 'sanitation';
+  | 'sanitation'
+  | 'backups';
 
 interface SidebarProps {
   activeTab: TabType;
@@ -88,6 +82,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
       iconColor: 'text-cyan-500 dark:text-cyan-400',
     },
     {
+      id: 'lookup' as TabType,
+      label: 'Tra Cứu Nhanh',
+      icon: Search,
+      iconColor: 'text-emerald-500 dark:text-emerald-400',
+    },
+  ];
+
+  const ingressNavItems = [
+    {
       id: 'ingress' as TabType,
       label: 'Kéo Data Google Drive',
       icon: Cloud,
@@ -95,56 +98,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
       badgeColor: 'bg-blue-500/20 text-blue-400 border border-blue-500/30',
       iconColor: 'text-blue-500 dark:text-blue-400',
     },
-  ];
-
-  const tiktokNavItems = [
-    {
-      id: 'farm' as TabType,
-      label: 'Dàn Máy Nuôi Boxphone',
-      icon: Server,
-      iconColor: 'text-pink-500 dark:text-pink-400',
-      tag: 'TIKTOK',
-    },
-    {
-      id: 'lookup' as TabType,
-      label: 'Tra Cứu Nhanh Danh Sách',
-      icon: Search,
-      iconColor: 'text-cyan-500 dark:text-cyan-400',
-    },
-  ];
-
-  const logisticsNavItems = [
     {
       id: 'import' as TabType,
-      label: 'Nhập Kho Offline / File',
+      label: 'Nhập File Offline / TXT',
       icon: Upload,
       iconColor: 'text-indigo-500 dark:text-indigo-400',
     },
-    {
-      id: 'exports' as TabType,
-      label: 'Trung Tâm Xuất File',
-      icon: Download,
-      iconColor: 'text-blue-500 dark:text-blue-400',
-    },
-    {
-      id: 'crm' as TabType,
-      label: 'Doanh Thu & Khách Hàng',
-      icon: TrendingUp,
-      iconColor: 'text-emerald-500 dark:text-emerald-400',
-    },
   ];
 
-  const infraNavItems = [
-    {
-      id: 'backups' as TabType,
-      label: 'Sao Lưu Snapshot',
-      icon: Archive,
-      iconColor: 'text-teal-500 dark:text-teal-400',
-      roles: ['OWNER', 'MANAGER'],
-    },
+  const maintenanceNavItems = [
     {
       id: 'sanitation' as TabType,
-      label: 'Dọn Dẹp & Cứu Hộ',
+      label: 'Cứu Hộ & Dọn Rác',
       icon: ShieldAlert,
       iconColor: 'text-red-500 dark:text-red-400',
       roles: ['OWNER', 'MANAGER'],
@@ -152,26 +117,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
       badgeColor: 'bg-red-500/15 text-red-600 dark:text-red-400 border border-red-500/30',
     },
     {
-      id: 'apikeys' as TabType,
-      label: 'Cổng Kết Nối Tool API',
-      icon: Key,
-      iconColor: 'text-amber-500 dark:text-amber-400',
+      id: 'backups' as TabType,
+      label: 'Sao Lưu Snapshot',
+      icon: Archive,
+      iconColor: 'text-teal-500 dark:text-teal-400',
       roles: ['OWNER', 'MANAGER'],
-    },
-    {
-      id: 'teams' as TabType,
-      label: 'Đội Nhóm & Phân Quyền',
-      icon: Users,
-      iconColor: 'text-purple-500 dark:text-purple-400',
-      roles: ['OWNER', 'MANAGER'],
-    },
-    {
-      id: 'systemlogs' as TabType,
-      label: 'Nhật Ký Tập Trung Live',
-      icon: Terminal,
-      iconColor: 'text-rose-500 dark:text-rose-400',
-      badge: 'LIVE',
-      badgeColor: 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30',
     },
   ];
 
@@ -292,12 +242,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
             {!isCollapsed && (
               <div className="min-w-0">
                 <div className="font-extrabold text-sm tracking-tight text-[var(--sidebar-text)] flex items-center gap-1.5 truncate">
-                  <span>ARMS DWH</span>
+                  <span>ARMS Enterprise</span>
                   <span className="text-[10px] px-1.5 py-0.2 rounded bg-purple-500/20 text-purple-600 dark:text-purple-400 border border-purple-500/30 font-mono font-bold">
-                    v4.0
+                    v2.0
                   </span>
                 </div>
-                <div className="text-[11px] text-[var(--sidebar-text-desc)] truncate">MMO Data Warehouse</div>
+                <div className="text-[11px] text-[var(--sidebar-text-desc)] truncate">Account Resource & Live-Check DWH</div>
               </div>
             )}
           </div>
@@ -340,7 +290,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
         )}
 
-        {/* Navigation Sections */}
+        {/* Navigation Sections (7 Lean Core Modules) */}
         <div className={`flex-1 overflow-y-auto ${isCollapsed ? 'px-1 py-3 space-y-3' : 'px-3 py-2 space-y-4'}`}>
           {/* Section 1: Core DWH */}
           <div className="space-y-1">
@@ -353,37 +303,26 @@ export const Sidebar: React.FC<SidebarProps> = ({
             {coreNavItems.map(renderNavButton)}
           </div>
 
-          {/* Section 2: Dedicated TikTok Subsystem */}
-          <div className="space-y-1">
-            {!isCollapsed && (
-              <div className="px-3 py-1 text-[10px] font-bold text-pink-400/80 uppercase tracking-wider flex items-center gap-1.5">
-                <span className="w-1.5 h-1.5 rounded-full bg-pink-500 animate-pulse" />
-                Phân Hệ TikTok MMO
-              </div>
-            )}
-            {tiktokNavItems.map(renderNavButton)}
-          </div>
-
-          {/* Section 3: Logistics & CRM */}
+          {/* Section 2: Data Ingestion */}
           <div className="space-y-1">
             {!isCollapsed && (
               <div className="px-3 py-1 text-[10px] font-bold text-indigo-400/80 uppercase tracking-wider flex items-center gap-1.5">
                 <span className="w-1.5 h-1.5 rounded-full bg-indigo-400" />
-                Kho Vận & Xuất Nhập
+                Kéo & Nhập Dữ Liệu
               </div>
             )}
-            {logisticsNavItems.map(renderNavButton)}
+            {ingressNavItems.map(renderNavButton)}
           </div>
 
-          {/* Section 4: Infra & Security */}
+          {/* Section 3: Maintenance & Safety */}
           <div className="space-y-1">
             {!isCollapsed && (
               <div className="px-3 py-1 text-[10px] font-bold text-purple-400/80 uppercase tracking-wider flex items-center gap-1.5">
                 <span className="w-1.5 h-1.5 rounded-full bg-purple-400" />
-                Hạ Tầng & Bảo Mật
+                Bảo Trì & An Toàn
               </div>
             )}
-            {infraNavItems.map(renderNavButton)}
+            {maintenanceNavItems.map(renderNavButton)}
           </div>
         </div>
 

@@ -82,7 +82,7 @@ async function request(path: string, options: RequestInit = {}) {
   });
 
   if (!response.ok) {
-    if (response.status === 401) {
+    if (response.status === 401 && !path.startsWith('/auth/login')) {
       removeToken();
       removeRole();
       removeTeam();
@@ -101,6 +101,39 @@ async function request(path: string, options: RequestInit = {}) {
   }
 
   return response.json();
+}
+
+async function downloadBlob(path: string, fallbackFilename: string, options: RequestInit = {}) {
+  const token = getToken();
+  const headers: Record<string, string> = {
+    ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...(options.headers as Record<string, string> || {}),
+  };
+
+  const response = await fetch(`${BASE_URL}${path}`, {
+    ...options,
+    headers,
+  });
+
+  if (!response.ok) {
+    let errorMsg = 'Không thể tải tệp tin';
+    try {
+      const data = await response.json();
+      errorMsg = data.message || errorMsg;
+    } catch {}
+    throw new Error(errorMsg);
+  }
+
+  const blob = await response.blob();
+  const url = window.URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fallbackFilename;
+  document.body.appendChild(a);
+  a.click();
+  window.URL.revokeObjectURL(url);
+  document.body.removeChild(a);
 }
 
 export const api = {
@@ -220,10 +253,15 @@ export const api = {
     platform?: string;
     machine_id?: string;
     status?: string;
+    health_status?: string;
+    data_layer?: string;
+    only_live?: string;
     source_file?: string;
     source_sheet?: string;
     managed_by?: string;
     team?: string;
+    date_from?: string;
+    date_to?: string;
     batch_id?: string;
     search?: string;
     has_cookie?: string;
@@ -240,7 +278,7 @@ export const api = {
       query.append('limit', params.limit.toString());
     }
     Object.entries(params).forEach(([key, val]) => {
-      if (key !== 'page' && key !== 'limit' && val !== undefined && val !== '') {
+      if (key !== 'page' && key !== 'limit' && val !== undefined && val !== '' && val !== 'ALL') {
         query.append(key, val.toString());
       }
     });
@@ -250,7 +288,15 @@ export const api = {
   async exportAccountsExcel(params: {
     platform?: string;
     status?: string;
+    health_status?: string;
+    only_live?: string;
+    limit?: number;
     machine_id?: string;
+    source_file?: string;
+    managed_by?: string;
+    team?: string;
+    date_from?: string;
+    date_to?: string;
     search?: string;
     has_cookie?: string;
     has_email?: string;
@@ -266,64 +312,42 @@ export const api = {
       }
     });
 
-    const token = getToken();
-    const headers: Record<string, string> = {};
-    if (token) {
-      headers['Authorization'] = `Bearer ${token}`;
-    }
-
-    const res = await fetch(`${BASE_URL}/accounts/export/excel?${query.toString()}`, {
-      headers,
-    });
-
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({ message: 'Xuất file Excel thất bại' }));
-      throw new Error(err.message || 'Xuất file Excel thất bại');
-    }
-
-    const blob = await res.blob();
-    const url = window.URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `Kho_Tai_Khoan_${params.platform || 'ALL'}_${new Date().toISOString().slice(0, 10)}.xlsx`;
-    document.body.appendChild(a);
-    a.click();
-    window.URL.revokeObjectURL(url);
-    document.body.removeChild(a);
+    const filename = `Kho_Tai_Khoan_${params.platform || 'ALL'}_${new Date().toISOString().slice(0, 10)}.xlsx`;
+    await downloadBlob(`/accounts/export/excel?${query.toString()}`, filename);
   },
 
-  async markSold(usernames: string[], soldTo: string, note?: string) {
-    return request('/accounts/mark-sold', {
+  async markSold(usernames: string[], soldTo: string, note?: string, unitPrice?: number, orderId?: string, platform?: string) {
+    return request('/accounts/bulk-sold', {
       method: 'POST',
-      body: JSON.stringify({ usernames, sold_to: soldTo, note }),
+      body: JSON.stringify({ usernames, sold_to: soldTo, note, unit_price: unitPrice, order_id: orderId, platform }),
     });
   },
 
-  async markUsed(usernames: string[], note?: string) {
-    return request('/accounts/mark-used', {
+  async markUsed(usernames: string[], note?: string, platform?: string) {
+    return request('/accounts/bulk-used', {
       method: 'POST',
-      body: JSON.stringify({ usernames, note }),
+      body: JSON.stringify({ usernames, used_for: note, platform }),
     });
   },
 
-  async blacklist(usernames: string[], reason: string) {
+  async blacklist(usernames: string[], reason: string, platform?: string) {
     return request('/accounts/bulk-blacklist', {
       method: 'POST',
-      body: JSON.stringify({ usernames, note: reason }),
+      body: JSON.stringify({ usernames, note: reason, platform }),
     });
   },
 
-  async deleteAccounts(usernames: string[]) {
+  async deleteAccounts(usernames: string[], platform?: string) {
     return request('/accounts/bulk-delete', {
       method: 'POST',
-      body: JSON.stringify({ usernames }),
+      body: JSON.stringify({ usernames, platform }),
     });
   },
 
-  async restoreAccountsFromTrash(usernames: string[]) {
+  async restoreAccountsFromTrash(usernames: string[], platform?: string) {
     return request('/accounts/trash/restore', {
       method: 'POST',
-      body: JSON.stringify({ usernames }),
+      body: JSON.stringify({ usernames, platform }),
     });
   },
 
@@ -374,6 +398,52 @@ export const api = {
   getBackupDownloadUrl(fileName: string) {
     const token = getToken();
     return `${BASE_URL}/backup/download/${fileName}${token ? `?token=${token}` : ''}`;
+  },
+
+  async downloadBackup(fileName: string) {
+    return downloadBlob(`/backup/download/${fileName}`, fileName);
+  },
+
+  async downloadExport(jobId: string, format = 'txt') {
+    const ext = String(format).toLowerCase().startsWith('txt') ? 'txt' : 'xlsx';
+    return downloadBlob(`/exports/${jobId}/download`, `ARMS_Export_${jobId}.${ext}`);
+  },
+
+  async exportClaimReport(params: { session_id?: string; usernames?: string[]; format?: 'EXCEL' | 'TXT' }) {
+    const format = params.format || 'EXCEL';
+    const ext = format === 'TXT' ? 'txt' : 'xlsx';
+    const filename = `khieu_nai_shopee_${params.session_id || Date.now()}.${ext}`;
+    return downloadBlob('/accounts/checker/export-claim', filename, {
+      method: 'POST',
+      body: JSON.stringify(params),
+    });
+  },
+
+  // Local Collected .TXT Importer (136 files)
+  async getLocalTxtFiles() {
+    return request('/scan/local-txt');
+  },
+
+  async ingestLocalTxt(params: {
+    folder?: 'ALL' | 'shopee' | 'tiktok' | 'chua_gan_nhan';
+    mode?: 'preview' | 'commit';
+    target_layer?: 'RAW_ONLY' | 'RAW_AND_CORE';
+  }) {
+    return request('/scan/local-txt/ingest', {
+      method: 'POST',
+      body: JSON.stringify(params),
+    });
+  },
+
+  async getRawAccounts(params?: { platform?: string; pipeline_status?: string; search?: string; limit?: number; skip?: number }) {
+    const q = new URLSearchParams();
+    if (params) {
+      Object.entries(params).forEach(([k, v]) => {
+        if (v !== undefined && v !== '') q.set(k, String(v));
+      });
+    }
+    const qs = q.toString();
+    return request(`/scan/raw-accounts${qs ? `?${qs}` : ''}`);
   },
 
   // DWH External Tool API Keys
@@ -435,29 +505,59 @@ export const api = {
     return request('/accounts/stats');
   },
 
+  async getEcosystemOverview() {
+    return request('/accounts/ecosystem/overview');
+  },
+
+  async getMailVaultPending(target: 'ivs_pending' | 'ivs_with_token' | 'all_hotmails' = 'ivs_pending', limit = 20) {
+    return request(`/accounts/mail-vault/pending?target=${encodeURIComponent(target)}&limit=${limit}`);
+  },
+
+  async fulfillExchangeOrder(payload: {
+    platform?: string;
+    quantity: number;
+    sold_to: string;
+    order_id?: string;
+    unit_price?: number;
+    only_live?: boolean;
+    has_cookie?: boolean;
+    min_coins?: number;
+  }) {
+    return request('/accounts/exchange/fulfill-order', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async getFarmMachines(platform?: string) {
+    const qs = platform && platform !== 'ALL' ? `?platform=${encodeURIComponent(platform)}` : '';
+    return request(`/accounts/farm/machines${qs}`);
+  },
+
   // Lookup Bulk (Paste list)
-  async lookupBulk(usernames: string[]) {
+  async lookupBulk(usernames: string[], platform?: string) {
     return request('/accounts/lookup-bulk', {
       method: 'POST',
-      body: JSON.stringify({ usernames }),
+      body: JSON.stringify({ usernames, platform }),
     });
   },
 
-  async getAccount(username: string) {
-    return request(`/accounts/${username}`);
+  async getAccount(username: string, platform?: string) {
+    const qs = platform && platform !== 'ALL' ? `?platform=${encodeURIComponent(platform)}` : '';
+    return request(`/accounts/${encodeURIComponent(username)}${qs}`);
   },
 
-  async bulkTag(usernames: string[], tags: string[], operation: 'ADD' | 'REMOVE' | 'SET' = 'ADD') {
+  async bulkTag(usernames: string[], tags: string[], operation: 'ADD' | 'REMOVE' | 'SET' = 'ADD', platform?: string) {
     return request('/accounts/bulk-tag', {
       method: 'POST',
-      body: JSON.stringify({ usernames, tags, operation }),
+      body: JSON.stringify({ usernames, tags, operation, platform }),
     });
   },
 
-  async autoFixAccounts(usernames: string[]) {
+  async autoFixAccounts(usernames: string[], platform?: string) {
     return request('/accounts/auto-fix', {
       method: 'POST',
-      body: JSON.stringify({ usernames }),
+      body: JSON.stringify({ usernames, platform }),
     });
   },
 

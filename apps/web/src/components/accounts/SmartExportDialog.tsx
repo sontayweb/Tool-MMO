@@ -14,7 +14,9 @@ import {
   FileText,
   FileSpreadsheet,
   Settings2,
-  Check
+  Check,
+  Globe,
+  Mail
 } from 'lucide-react';
 
 interface SmartExportDialogProps {
@@ -30,9 +32,9 @@ export const SmartExportDialog: React.FC<SmartExportDialogProps> = ({
   onExportSuccess,
   showToast
 }) => {
-  const [platform, setPlatform] = useState<'TIKTOK' | 'SHOPEE'>('TIKTOK');
+  const [platform, setPlatform] = useState<'TIKTOK' | 'SHOPEE' | 'FACEBOOK' | 'MAIL'>('SHOPEE');
   const [quantity, setQuantity] = useState<number>(50);
-  const [onlyLive, setOnlyLive] = useState<boolean>(true);
+  const [onlyLive, setOnlyLive] = useState<boolean>(false);
   const [exportType, setExportType] = useState<'TXT' | 'EXCEL'>('TXT');
   const [presetPattern, setPresetPattern] = useState<string>('{username}|{password}|{cookie}');
   const [customPattern, setCustomPattern] = useState<string>('{username}|{password}|{cookie}');
@@ -88,13 +90,14 @@ export const SmartExportDialog: React.FC<SmartExportDialogProps> = ({
       const res: any = await api.get('/accounts', {
         platform,
         status: 'AVAILABLE',
+        only_live: onlyLive ? 'true' : undefined,
         limit: quantity
       });
 
       const accounts = res.accounts || [];
       if (accounts.length === 0) {
         if (showToast) {
-          showToast(`Kho hiện không còn tài khoản ${platform} nào ở trạng thái AVAILABLE!`, 'error');
+          showToast(`Kho hiện không còn tài khoản ${platform} nào thỏa điều kiện xuất!`, 'error');
         }
         setLoading(false);
         return;
@@ -104,12 +107,12 @@ export const SmartExportDialog: React.FC<SmartExportDialogProps> = ({
       const cleanCustomer = customerName.trim() || 'Khach_Le';
 
       if (exportType === 'EXCEL') {
-        // Tải file Excel trực tiếp qua window open hoặc link
-        const downloadUrl = `${api.baseUrl}/accounts/export/excel?platform=${platform}&status=AVAILABLE&limit=${quantity}`;
-        const a = document.createElement('a');
-        a.href = downloadUrl;
-        a.target = '_blank';
-        a.click();
+        await api.exportAccountsExcel({
+          platform,
+          status: 'AVAILABLE',
+          only_live: onlyLive ? 'true' : undefined,
+          limit: quantity
+        });
       } else {
         // Xuất TXT theo Pattern đã chọn
         const activePattern = isCustom ? customPattern : presetPattern;
@@ -136,11 +139,12 @@ export const SmartExportDialog: React.FC<SmartExportDialogProps> = ({
         URL.revokeObjectURL(blobUrl);
       }
 
-      // 2. Nếu tích tự động đánh dấu SOLD -> Gọi API bulkMarkSold
+      // 2. Nếu tích tự động đánh dấu SOLD -> Gọi API bulkMarkSold kèm platform
       if (autoMarkSold) {
         const usernames = accounts.map((a: any) => a.username);
         await api.post('/accounts/bulk-sold', {
           usernames,
+          platform,
           sold_to: cleanCustomer,
           order_id: orderId,
           unit_price: unitPrice
@@ -193,32 +197,27 @@ export const SmartExportDialog: React.FC<SmartExportDialogProps> = ({
           </div>
 
           {/* Platform selection */}
-          <div className="grid grid-cols-2 gap-3">
-            <button
-              type="button"
-              onClick={() => setPlatform('TIKTOK')}
-              className={`p-3 rounded-xl border font-bold flex items-center justify-center gap-2 transition-all ${
-                platform === 'TIKTOK'
-                  ? 'bg-cyan-50 border-cyan-400 text-cyan-900 dark:bg-cyan-950/40 dark:border-cyan-500/60 dark:text-cyan-200 shadow-sm'
-                  : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-300 dark:bg-slate-800/40 dark:hover:bg-slate-800 dark:text-slate-300 dark:border-slate-700'
-              }`}
-            >
-              <Music2 className="w-4 h-4 text-cyan-600 dark:text-cyan-400" />
-              <span>TIKTOK</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setPlatform('SHOPEE')}
-              className={`p-3 rounded-xl border font-bold flex items-center justify-center gap-2 transition-all ${
-                platform === 'SHOPEE'
-                  ? 'bg-orange-50 border-orange-400 text-orange-900 dark:bg-orange-950/40 dark:border-orange-500/60 dark:text-orange-200 shadow-sm'
-                  : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-300 dark:bg-slate-800/40 dark:hover:bg-slate-800 dark:text-slate-300 dark:border-slate-700'
-              }`}
-            >
-              <ShoppingBag className="w-4 h-4 text-orange-600 dark:text-orange-400" />
-              <span>SHOPEE</span>
-            </button>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            {([
+              { id: 'SHOPEE', label: 'SHOPEE', activeCls: 'bg-orange-50 border-orange-400 text-orange-900 dark:bg-orange-950/40 dark:border-orange-500/60 dark:text-orange-200 shadow-sm', icon: <ShoppingBag className="w-4 h-4 text-orange-600 dark:text-orange-400" /> },
+              { id: 'TIKTOK', label: 'TIKTOK', activeCls: 'bg-cyan-50 border-cyan-400 text-cyan-900 dark:bg-cyan-950/40 dark:border-cyan-500/60 dark:text-cyan-200 shadow-sm', icon: <Music2 className="w-4 h-4 text-cyan-600 dark:text-cyan-400" /> },
+              { id: 'FACEBOOK', label: 'FACEBOOK', activeCls: 'bg-blue-50 border-blue-400 text-blue-900 dark:bg-blue-950/40 dark:border-blue-500/60 dark:text-blue-200 shadow-sm', icon: <Globe className="w-4 h-4 text-blue-600 dark:text-blue-400" /> },
+              { id: 'MAIL', label: 'MAIL', activeCls: 'bg-emerald-50 border-emerald-400 text-emerald-900 dark:bg-emerald-950/40 dark:border-emerald-500/60 dark:text-emerald-200 shadow-sm', icon: <Mail className="w-4 h-4 text-emerald-600 dark:text-emerald-400" /> },
+            ] as const).map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setPlatform(item.id)}
+                className={`p-2.5 rounded-xl border font-bold flex items-center justify-center gap-1.5 transition-all ${
+                  platform === item.id
+                    ? item.activeCls
+                    : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-300 dark:bg-slate-800/40 dark:hover:bg-slate-800 dark:text-slate-300 dark:border-slate-700'
+                }`}
+              >
+                {item.icon}
+                <span>{item.label}</span>
+              </button>
+            ))}
           </div>
 
           {/* Quantity & Unit Price */}
@@ -349,8 +348,18 @@ export const SmartExportDialog: React.FC<SmartExportDialogProps> = ({
             </div>
           )}
 
-          {/* Options */}
+          {/* Options (Pragmatic 1-Click Checkboxes - Rule 9) */}
           <div className="space-y-2 pt-1">
+            <label className="flex items-center gap-2 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={onlyLive}
+                onChange={(e) => setOnlyLive(e.target.checked)}
+                className="rounded accent-emerald-500 w-4 h-4 cursor-pointer"
+              />
+              <span className="font-medium">Chỉ xuất các tài khoản đã kiểm tra sống <strong className="text-emerald-600 dark:text-emerald-400">(LIVE)</strong> — bỏ tích để xuất cả nick AVAILABLE chưa check</span>
+            </label>
+
             <label className="flex items-center gap-2 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100 cursor-pointer">
               <input
                 type="checkbox"

@@ -34,6 +34,44 @@ export class AccountsController {
     return this.accountsService.getCrmStats();
   }
 
+  @Get('farm/machines')
+  async getFarmMachines(@Query('platform') platform?: string) {
+    return this.accountsService.getFarmMachines(platform);
+  }
+
+  // ----------------------------------------------------------------
+  // ECOSYSTEM V2.5 OVERVIEW, MAIL VAULT & ATOMIC EXCHANGE FULFILLMENT
+  // ----------------------------------------------------------------
+  @Get('ecosystem/overview')
+  async getEcosystemOverview() {
+    return this.accountsService.getEcosystemOverview();
+  }
+
+  @Get('mail-vault/pending')
+  @Roles('OWNER', 'MANAGER', 'MEMBER')
+  async getMailVaultPending(
+    @Query('target') target?: string,
+    @Query('limit') limit?: string,
+    @Request() req?: any
+  ) {
+    return this.accountsService.getMailVaultPending(
+      { target, limit: limit ? parseInt(limit, 10) : 20 },
+      req?.user || { role: 'MEMBER' }
+    );
+  }
+
+  @Post('mail-vault/report-token')
+  @Roles('OWNER', 'MANAGER', 'MEMBER')
+  async reportMailVaultToken(@Body() body: any, @Request() req: any) {
+    return this.accountsService.reportMailVaultToken(body, req.user);
+  }
+
+  @Post('exchange/fulfill-order')
+  @Roles('OWNER', 'MANAGER')
+  async fulfillExchangeOrder(@Body() body: any, @Request() req: any) {
+    return this.accountsService.fulfillExchangeOrder(body, req.user);
+  }
+
   @Post()
   @Roles('OWNER', 'MANAGER', 'MEMBER')
   async createSingleAccount(@Body() body: any, @Request() req: any) {
@@ -61,10 +99,10 @@ export class AccountsController {
   @Post('auto-fix')
   @Roles('OWNER', 'MANAGER')
   async autoFixCorrupted(
-    @Body() body: { usernames: string[] },
+    @Body() body: { usernames: string[]; platform?: string },
     @Request() req: any
   ) {
-    return this.sanitationService.autoFixCorrupted(body.usernames || [], req.user);
+    return this.sanitationService.autoFixCorrupted(body.usernames || [], req.user, body.platform);
   }
 
   // ----------------------------------------------------------------
@@ -75,6 +113,10 @@ export class AccountsController {
     @Query('platform') platform?: string,
     @Query('machine_id') machine_id?: string,
     @Query('status') status?: string,
+    @Query('health_status') health_status?: string,
+    @Query('data_layer') data_layer?: string,
+    @Query('only_live') only_live?: string,
+    @Query('limit') limit?: string,
     @Query('source_file') source_file?: string,
     @Query('source_sheet') source_sheet?: string,
     @Query('managed_by') managed_by?: string,
@@ -93,6 +135,10 @@ export class AccountsController {
       platform,
       machine_id,
       status,
+      health_status,
+      data_layer,
+      only_live,
+      limit: limit ? parseInt(limit, 10) : undefined,
       source_file,
       source_sheet,
       managed_by,
@@ -107,6 +153,37 @@ export class AccountsController {
   }
 
   // ----------------------------------------------------------------
+  // DUPLICATE SCAN & CLEAN + BULK LOOKUP
+  // ----------------------------------------------------------------
+  @Get('duplicates/scan')
+  @Roles('OWNER', 'MANAGER')
+  async scanDuplicates(@Query('platform') platform?: string) {
+    return this.accountsService.scanDuplicates(platform);
+  }
+
+  @Post('duplicates/clean')
+  @Roles('OWNER', 'MANAGER')
+  async cleanDuplicates(@Body() body: { platform?: string }, @Request() req: any) {
+    return this.accountsService.cleanDuplicates(body?.platform, req.user);
+  }
+
+  @Post('lookup-bulk')
+  async lookupBulk(
+    @Body() body: { identifiers?: string[]; usernames?: string[]; raw_text?: string; platform?: string },
+    @Request() req: any
+  ) {
+    let list: string[] = body.identifiers || body.usernames || [];
+    if (body.raw_text && typeof body.raw_text === 'string') {
+      const fromText = body.raw_text
+        .split(/[\r\n,;|\t]+/)
+        .map(s => s.trim())
+        .filter(Boolean);
+      list = list.concat(fromText);
+    }
+    return this.accountsService.lookupBulk(list, body.platform, req.user);
+  }
+
+  // ----------------------------------------------------------------
   // ACCOUNTS QUERY & CRUD
   // ----------------------------------------------------------------
   @Get()
@@ -114,6 +191,9 @@ export class AccountsController {
     @Query('platform') platform?: string,
     @Query('machine_id') machine_id?: string,
     @Query('status') status?: string,
+    @Query('health_status') health_status?: string,
+    @Query('data_layer') data_layer?: string,
+    @Query('only_live') only_live?: string,
     @Query('source_file') source_file?: string,
     @Query('source_sheet') source_sheet?: string,
     @Query('managed_by') managed_by?: string,
@@ -123,6 +203,10 @@ export class AccountsController {
     @Query('batch_id') batch_id?: string,
     @Query('search') search?: string,
     @Query('data_quality') data_quality?: string,
+    @Query('has_cookie') has_cookie?: string,
+    @Query('has_email') has_email?: string,
+    @Query('has_password') has_password?: string,
+    @Query('has_token') has_token?: string,
     @Query('tags') tags?: string,
     @Query('limit') limit?: string,
     @Query('skip') skip?: string,
@@ -131,12 +215,14 @@ export class AccountsController {
     const user = req.user || { role: 'VIEWER', team: 'ALL' };
     const parsedLimit = limit ? parseInt(limit, 10) : 20;
     const parsedSkip = skip ? parseInt(skip, 10) : 0;
-    console.log('[CONTROLLER GET ACCOUNTS] Query:', { platform, data_quality, status, limit, skip });
 
     return this.accountsService.findAll({
       platform,
       machine_id,
       status,
+      health_status,
+      data_layer,
+      only_live,
       source_file,
       source_sheet,
       managed_by,
@@ -146,6 +232,10 @@ export class AccountsController {
       batch_id,
       search,
       data_quality,
+      has_cookie,
+      has_email,
+      has_password,
+      has_token,
       tags,
       limit: parsedLimit,
       skip: parsedSkip
@@ -153,8 +243,12 @@ export class AccountsController {
   }
 
   @Get(':username')
-  async getAccount(@Param('username') username: string, @Request() req: any) {
-    return this.accountsService.findOne(username, req.user);
+  async getAccount(
+    @Param('username') username: string,
+    @Query('platform') platform?: string,
+    @Request() req?: any
+  ) {
+    return this.accountsService.findOne(username, req.user, platform);
   }
 
   @Patch(':username')
@@ -162,54 +256,86 @@ export class AccountsController {
   async updateAccount(
     @Param('username') username: string,
     @Body() body: any,
-    @Request() req: any
+    @Query('platform') platform?: string,
+    @Request() req?: any
   ) {
-    return this.accountsService.updateAccount(username, body, req.user);
+    return this.accountsService.updateAccount(username, body, req.user, platform);
   }
 
   @Delete(':username')
   @Roles('OWNER', 'MANAGER')
-  async deleteAccount(@Param('username') username: string, @Request() req: any) {
-    return this.accountsService.deleteAccount(username, req.user);
+  async deleteAccount(
+    @Param('username') username: string,
+    @Query('platform') platform?: string,
+    @Request() req?: any
+  ) {
+    return this.accountsService.deleteAccount(username, req.user, platform);
   }
 
   // ----------------------------------------------------------------
-  // BULK OPERATIONS
+  // BULK OPERATIONS (Supports both /bulk-sold and /mark-sold aliases)
   // ----------------------------------------------------------------
   @Post('bulk-sold')
   @Roles('OWNER', 'MANAGER')
   async bulkMarkSold(
-    @Body() body: { usernames: string[]; sold_to?: string; order_id?: string; unit_price?: number },
+    @Body() body: { usernames: string[]; sold_to?: string; order_id?: string; unit_price?: number; platform?: string },
     @Request() req: any
   ) {
-    return this.accountsService.bulkMarkSold(body.usernames || [], req.user, body.sold_to, body.order_id, body.unit_price);
+    return this.accountsService.bulkMarkSold(body.usernames || [], req.user, body.sold_to, body.order_id, body.unit_price, body.platform);
+  }
+
+  @Post('mark-sold')
+  @Roles('OWNER', 'MANAGER')
+  async markSoldAlias(
+    @Body() body: { usernames: string[]; sold_to?: string; order_id?: string; unit_price?: number; platform?: string },
+    @Request() req: any
+  ) {
+    return this.accountsService.bulkMarkSold(body.usernames || [], req.user, body.sold_to, body.order_id, body.unit_price, body.platform);
   }
 
   @Post('bulk-used')
   @Roles('OWNER', 'MANAGER')
   async bulkMarkUsed(
-    @Body() body: { usernames: string[]; used_for?: string },
+    @Body() body: { usernames: string[]; used_for?: string; platform?: string },
     @Request() req: any
   ) {
-    return this.accountsService.bulkMarkUsed(body.usernames || [], req.user, body.used_for);
+    return this.accountsService.bulkMarkUsed(body.usernames || [], req.user, body.used_for, body.platform);
+  }
+
+  @Post('mark-used')
+  @Roles('OWNER', 'MANAGER')
+  async markUsedAlias(
+    @Body() body: { usernames: string[]; used_for?: string; platform?: string },
+    @Request() req: any
+  ) {
+    return this.accountsService.bulkMarkUsed(body.usernames || [], req.user, body.used_for, body.platform);
+  }
+
+  @Post('bulk-tag')
+  @Roles('OWNER', 'MANAGER', 'MEMBER')
+  async bulkTag(
+    @Body() body: { usernames: string[]; tags: string[]; operation?: 'ADD' | 'REMOVE' | 'SET'; platform?: string },
+    @Request() req: any
+  ) {
+    return this.accountsService.bulkTag(body.usernames || [], body.tags || [], body.operation || 'ADD', body.platform, req.user);
   }
 
   @Post('bulk-blacklist')
   @Roles('OWNER', 'MANAGER')
   async bulkBlacklist(
-    @Body() body: { usernames: string[]; note?: string },
+    @Body() body: { usernames: string[]; note?: string; platform?: string },
     @Request() req: any
   ) {
-    return this.accountsService.bulkBlacklist(body.usernames || [], req.user, body.note);
+    return this.accountsService.bulkBlacklist(body.usernames || [], req.user, body.note, body.platform);
   }
 
   @Post('bulk-delete')
   @Roles('OWNER', 'MANAGER')
   async bulkDelete(
-    @Body() body: { usernames: string[] },
+    @Body() body: { usernames: string[]; platform?: string },
     @Request() req: any
   ) {
-    return this.accountsService.bulkDelete(body.usernames || [], req.user);
+    return this.accountsService.bulkDelete(body.usernames || [], req.user, body.platform);
   }
 
   // ----------------------------------------------------------------
@@ -218,10 +344,10 @@ export class AccountsController {
   @Post('trash/restore')
   @Roles('OWNER', 'MANAGER')
   async restoreFromTrash(
-    @Body() body: { usernames: string[] },
+    @Body() body: { usernames: string[]; platform?: string },
     @Request() req: any
   ) {
-    return this.accountsService.restoreFromTrash(body.usernames || [], req.user);
+    return this.accountsService.restoreFromTrash(body.usernames || [], req.user, body.platform);
   }
 
   @Post('trash/empty')
@@ -234,6 +360,7 @@ export class AccountsController {
   // INGEST API
   // ----------------------------------------------------------------
   @Post('ingest')
+  @Roles('OWNER', 'MANAGER', 'MEMBER')
   async ingestAccounts(
     @Body() body: any,
     @Request() req: any
@@ -256,6 +383,7 @@ export class AccountsController {
   }
 
   @Post('checker/lease')
+  @Roles('OWNER', 'MANAGER', 'MEMBER')
   async leaseAccountsForChecker(
     @Body() body: { batch_size?: number }
   ) {
@@ -263,6 +391,7 @@ export class AccountsController {
   }
 
   @Post('checker/report-single')
+  @Roles('OWNER', 'MANAGER', 'MEMBER')
   async reportSingleResult(
     @Body() body: any,
     @Request() req: any
@@ -281,6 +410,15 @@ export class AccountsController {
     @Body() body: { worker_name?: string; active_threads?: number; delay?: number }
   ) {
     return this.checkerService.recordHeartbeat(body);
+  }
+
+  @Post('checker/config')
+  @Roles('OWNER', 'MANAGER', 'MEMBER')
+  async updateCheckerConfig(
+    @Body() body: { profile?: 'SAFE' | 'BALANCED' | 'TURBO' | 'CUSTOM'; concurrency?: number; delay?: number; keep_awake?: boolean },
+    @Request() req: any
+  ) {
+    return this.checkerService.updateRuntimeConfig(body, req.user);
   }
 
   @Post('checker/export-claim')

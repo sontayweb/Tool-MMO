@@ -10,20 +10,23 @@ export class ExportsService {
   constructor(
     @InjectModel('ExportJob') private readonly exportJobModel: Model<IExportJob>,
     @InjectQueue('export-queue') private readonly exportQueue: Queue
-  ) {}
+  ) { }
 
   async createJob(
     filter: any,
     format: string,
     columns: string[],
-    managedBy: string
+    managedBy: string,
+    markAsUsed = false
   ) {
-    const fileFormat = format.startsWith('txt') ? 'TXT' : 'XLSX';
+    const normalizedFormat = (format || 'txt_all').toLowerCase();
+    const fileFormat = normalizedFormat.startsWith('txt') ? 'TXT' : 'XLSX';
     const job = await this.exportJobModel.create({
       status: 'PENDING',
       file_format: fileFormat,
-      template_format: format,
+      template_format: normalizedFormat,
       filters: { criteria: filter, columns },
+      mark_as_used_after_export: markAsUsed,
       total_rows: 0,
       file_path: '',
       managed_by: managedBy,
@@ -34,9 +37,10 @@ export class ExportsService {
     await this.exportQueue.add('export-accounts', {
       jobId: job._id.toString(),
       filter,
-      format,
+      format: normalizedFormat,
       columns,
-      managedBy
+      managedBy,
+      markAsUsed
     });
 
     return job;
@@ -49,7 +53,7 @@ export class ExportsService {
       .limit(limit)
       .skip(skip)
       .exec();
-    return { jobs, total };
+    return { jobs, exports: jobs, total };
   }
 
   async getJob(id: string) {

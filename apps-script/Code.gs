@@ -11,7 +11,7 @@
  * ====================================================================
  */
 
-const ARMS_SCRIPT_VERSION = '2.0.0';
+const ARMS_SCRIPT_VERSION = '2.5.0';
 
 /**
  * Tạo Custom Menu khi người dùng mở trang tính.
@@ -1151,24 +1151,26 @@ function importDiscoveredSheetsToArms() {
 }
 
 /**
- * Hàm phân tách dòng nếu bất kỳ ô dữ liệu nào trong hàng bị gộp/chứa chuỗi phân cách |, tab hoặc khoảng trắng đặc trưng MMO.
+ * Hàm phân tách dòng CHỈ KHI toàn hàng nằm trong đúng 1 ô dữ liệu duy nhất chứa `|` / tab.
+ * TUYỆT ĐỐI KHÔNG hủy cột 0/1 (username/password) nếu ô chứa `|` nằm ở cột 2 trở đi (VD: `email|pass|M.C...`).
  */
 function splitRowIfSingleCell_(row) {
   if (!row || row.length === 0) return [];
-  
+  const nonEmpty = [];
   for (let i = 0; i < row.length; i++) {
     const val = String(row[i] || '').trim();
-    if (!val) continue;
-    
-    if (val.indexOf('|') !== -1) {
-      return val.split('|').map(function(s) { return s.trim(); });
+    if (val) nonEmpty.push(val);
+  }
+  if (nonEmpty.length === 1) {
+    const only = nonEmpty[0];
+    if (only.indexOf('|') !== -1) {
+      return only.split('|').map(function(s) { return s.trim(); });
     }
-    if (val.indexOf('\t') !== -1) {
-      return val.split('\t').map(function(s) { return s.trim(); });
+    if (only.indexOf('\t') !== -1) {
+      return only.split('\t').map(function(s) { return s.trim(); });
     }
-    // Nếu chứa nhiều khoảng trắng phân tách các trường và có định dạng của tài khoản Shopee MMO (có @ hoặc SPC_F)
-    if (val.indexOf(' ') !== -1 && (val.indexOf('@') !== -1 || val.indexOf('SPC_F') !== -1 || val.indexOf('spc_f') !== -1)) {
-      return val.split(/\s+/).map(function(s) { return s.trim(); });
+    if (only.indexOf(' ') !== -1 && (only.indexOf('@') !== -1 || /spc_f=|ttwid=|odin_tt=/i.test(only))) {
+      return only.split(/\s+/).map(function(s) { return s.trim(); });
     }
   }
   return row;
@@ -1344,9 +1346,24 @@ function parseRowByContent_(rawRow) {
     }
   }
   
-  // Kiểm tra loại trừ username bị sai lệch format
-  if (acc.username && (acc.username.indexOf('@') !== -1 || acc.username.indexOf('spc_f') !== -1 || acc.username.length > 35)) {
+  // Kiểm tra loại trừ username bị sai lệch format (Proxy IPv4, số STT thuần, ngày tháng 19.08, URL, Token M.C)
+  if (
+    acc.username &&
+    (
+      acc.username.indexOf('@') !== -1 ||
+      /spc_f=|ttwid=|odin_tt=|^https?:\/\//i.test(acc.username) ||
+      /^\d+$/.test(acc.username) ||
+      /^\d{1,3}(\.\d{1,3}){3}(:\d+)?$/.test(acc.username) ||
+      /^\d{1,4}([./-]\d{1,4}){1,2}$/.test(acc.username) ||
+      /^m\.c/i.test(acc.username) ||
+      acc.username.length > 35
+    )
+  ) {
     acc.username = '';
+  }
+  // Không bao giờ nhận URL làm mật khẩu
+  if (acc.password && /^https?:\/\//i.test(acc.password)) {
+    acc.password = '';
   }
   
   if (!acc.username) return null;
@@ -1396,7 +1413,7 @@ function extractAccountsFromSheet_(sheet) {
  * Chức năng 6: Trích xuất tài khoản chi tiết ra tab tổng hợp của trang tính hiện tại.
  */
 function extractAccountsToMasterSheet() {
-  const ui = SpreadsheetApp.getUi();
+  const ui = getSafeUi_();
   const activeSs = SpreadsheetApp.getActiveSpreadsheet();
   const startTime = new Date().getTime();
   const maxAllowedTimeMs = 270000; // 4.5 phút chống timeout
@@ -1404,13 +1421,13 @@ function extractAccountsToMasterSheet() {
   
   const reportSheet = activeSs.getSheetByName("FOUND_SHOPEE_SHEETS");
   if (!reportSheet) {
-    ui.alert("Lỗi", "Không tìm thấy tab FOUND_SHOPEE_SHEETS. Vui lòng chạy Chức năng 4 trước.", ui.ButtonSet.OK);
+    if (ui) ui.alert("Lỗi", "Không tìm thấy tab FOUND_SHOPEE_SHEETS. Vui lòng chạy Chức năng 4 trước.", ui.ButtonSet.OK);
     return;
   }
   
   const lastRow = reportSheet.getLastRow();
   if (lastRow <= 1) {
-    ui.alert("Lỗi", "Tab FOUND_SHOPEE_SHEETS không có dữ liệu để trích xuất.", ui.ButtonSet.OK);
+    if (ui) ui.alert("Lỗi", "Tab FOUND_SHOPEE_SHEETS không có dữ liệu để trích xuất.", ui.ButtonSet.OK);
     return;
   }
   
@@ -1900,7 +1917,10 @@ function pasteAndLookupAccounts() {
     }
 
     const data = JSON.parse(text);
-    const results = data.results || [];
+    const results = data.results || data.found || [];
+    const totalCount = (data.summary && data.summary.total) != null ? data.summary.total : (data.total || usernames.length);
+    const foundCount = (data.summary && data.summary.found) != null ? data.summary.found : (data.found_count || 0);
+    const notFoundCount = (data.summary && data.summary.not_found) != null ? data.summary.not_found : (data.not_found_count || Math.max(0, totalCount - foundCount));
 
     // Tạo hoặc mở tab TRA_CUU_TAI_KHOAN
     let lookupSheet = activeSs.getSheetByName('TRA_CUU_TAI_KHOAN');
@@ -1909,11 +1929,11 @@ function pasteAndLookupAccounts() {
     }
     lookupSheet.clear();
 
-    // Thiết lập tiêu đề
+    // Thiết lập tiêu đề (bổ sung cột Nền tảng & Sức khỏe)
     const headers = [
-      'STT', 'Tài khoản (Username)', 'Kết quả Đối soát', 
-      'Trạng thái MongoDB', 'Nguồn File', 'Tab Nguồn', 
-      'Ngày Quét Đầu', 'Đã Bán Cho', 'Ngày Bán', 'Chi tiết / Ghi chú'
+      'STT', 'Nền tảng', 'Tài khoản (Username)', 'Kết quả Đối soát',
+      'Trạng thái / Sức khỏe', 'Nguồn File', 'Tab Nguồn',
+      'Ngày Quét Đầu', 'Đã Bán Cho', 'Chi tiết / Ghi chú'
     ];
     lookupSheet.appendRow(headers);
 
@@ -1925,16 +1945,18 @@ function pasteAndLookupAccounts() {
     const outputRows = [];
     for (let i = 0; i < results.length; i++) {
       const r = results[i];
+      const lookupStatus = r.lookup_status || (r.found === false ? 'NOT_FOUND' : 'FOUND');
+      const healthStr = r.health_status ? (' / ' + r.health_status) : '';
       outputRows.push([
         i + 1,
+        r.platform || 'SHOPEE',
         r.username || '',
-        r.lookup_status === 'FOUND' ? 'ĐÃ CÓ TRONG KHO' : (r.lookup_status === 'INVALID' ? 'USERNAME LỖI' : 'CHƯA CÓ (MỚI)'),
-        r.account_status || '---',
-        r.source_file || '---',
-        r.source_sheet || '---',
+        lookupStatus === 'FOUND' ? 'ĐÃ CÓ TRONG KHO' : (lookupStatus === 'INVALID' ? 'USERNAME LỖI' : 'CHƯA CÓ (MỚI)'),
+        (r.account_status || r.status || '---') + healthStr,
+        r.source_file || (r.metadata && r.metadata.source_file) || '---',
+        r.source_sheet || (r.metadata && r.metadata.source_sheet) || '---',
         r.first_scan_at ? new Date(r.first_scan_at).toLocaleDateString('vi-VN') : '---',
-        r.sold_to || '---',
-        r.sold_at ? new Date(r.sold_at).toLocaleDateString('vi-VN') : '---',
+        r.sold_to || (r.consumption && r.consumption.sold_to) || '---',
         r.message || ''
       ]);
     }
@@ -1943,19 +1965,19 @@ function pasteAndLookupAccounts() {
       const dataRange = lookupSheet.getRange(2, 1, outputRows.length, headers.length);
       dataRange.setValues(outputRows);
       
-      // Định dạng màu sắc cột Trạng thái
       for (let i = 0; i < results.length; i++) {
         const r = results[i];
+        const lookupStatus = r.lookup_status || (r.found === false ? 'NOT_FOUND' : 'FOUND');
         const rowNum = i + 2;
-        const cell = lookupSheet.getRange(rowNum, 3);
-        if (r.lookup_status === 'FOUND') {
-          cell.setBackground('#dcfce7'); // Xanh lá
+        const cell = lookupSheet.getRange(rowNum, 4);
+        if (lookupStatus === 'FOUND') {
+          cell.setBackground('#dcfce7');
           cell.setFontColor('#15803d');
-        } else if (r.lookup_status === 'NOT_FOUND') {
-          cell.setBackground('#f3f4f6'); // Xám
+        } else if (lookupStatus === 'NOT_FOUND') {
+          cell.setBackground('#f3f4f6');
           cell.setFontColor('#4b5563');
         } else {
-          cell.setBackground('#fee2e2'); // Đỏ
+          cell.setBackground('#fee2e2');
           cell.setFontColor('#b91c1c');
         }
       }
@@ -1965,9 +1987,9 @@ function pasteAndLookupAccounts() {
     activeSs.setActiveSheet(lookupSheet);
 
     const summaryMsg = '🎉 Tra cứu hoàn tất!\n\n' +
-      '• Tổng số: ' + (data.summary?.total || 0) + ' tài khoản\n' +
-      '• Đã có trong MongoDB: ' + (data.summary?.found || 0) + ' tài khoản\n' +
-      '• Chưa có (sẵn sàng nhập mới): ' + (data.summary?.not_found || 0) + ' tài khoản\n\n' +
+      '• Tổng số: ' + totalCount + ' tài khoản\n' +
+      '• Đã có trong MongoDB: ' + foundCount + ' tài khoản\n' +
+      '• Chưa có (sẵn sàng nhập mới): ' + notFoundCount + ' tài khoản\n\n' +
       'Dữ liệu chi tiết đã được hiển thị trên tab "TRA_CUU_TAI_KHOAN".';
 
     if (ui) ui.alert('KẾT QUẢ TRA CỨU', summaryMsg, ui.ButtonSet.OK);
@@ -2016,29 +2038,30 @@ function showDashboardStats() {
     const data = JSON.parse(text);
     const total = data.total || 0;
     const byStatus = data.by_status || {};
-    const byQuality = data.by_quality || {};
+    const byPlatform = data.by_platform || {};
+    const byHealth = data.by_health || {};
+    const byQuality = data.quality || data.by_quality || {};
 
-    let topSourcesText = '';
-    if (data.top_sources && data.top_sources.length > 0) {
-      topSourcesText = '\n📂 Nguồn tệp nhiều nhất:\n';
-      data.top_sources.slice(0, 5).forEach(function(s, idx) {
-        topSourcesText += '  ' + (idx + 1) + '. ' + s.source_file + ' (' + s.count + ' TK)\n';
-      });
-    }
-
-    const statsMsg = '📊 THỐNG KÊ KHO TÀI KHOẢN MONGODB\n' +
+    const statsMsg = '📊 THỐNG KÊ KHO ARMS ENTERPRISE V2.5\n' +
       '═══════════════════════════════\n\n' +
-      '🔢 TỔNG TÀI KHOẢN: ' + total.toLocaleString('vi-VN') + '\n\n' +
-      '📈 Phân loại theo Trạng thái:\n' +
-      '  • 🟢 Sẵn có (AVAILABLE): ' + (byStatus.AVAILABLE || 0).toLocaleString('vi-VN') + '\n' +
-      '  • 🔴 Đã bán (SOLD): ' + (byStatus.SOLD || 0).toLocaleString('vi-VN') + '\n' +
-      '  • 🟣 Đã dùng (USED): ' + (byStatus.USED || 0).toLocaleString('vi-VN') + '\n' +
-      '  • ⛔ Bị khóa (BLACKLISTED): ' + (byStatus.BLACKLISTED || 0).toLocaleString('vi-VN') + '\n\n' +
-      '💎 Chất lượng tài khoản:\n' +
-      '  • 🍪 Có Cookie Shopee: ' + (byQuality.has_cookie || 0).toLocaleString('vi-VN') + '\n' +
-      '  • ✉️ Có Email/Pass Mail: ' + (byQuality.has_email || 0).toLocaleString('vi-VN') + '\n' +
-      '  • ⭐ Đầy đủ thông tin (Full): ' + (byQuality.full_info || 0).toLocaleString('vi-VN') + '\n' +
-      topSourcesText;
+      '🔢 TỔNG TÀI KHOẢN SẠCH: ' + total.toLocaleString('vi-VN') + '\n\n' +
+      '🌐 Phân hệ Đa nền tảng:\n' +
+      '  • 🟠 SHOPEE: ' + (byPlatform.SHOPEE || 0).toLocaleString('vi-VN') + '\n' +
+      '  • 🎵 TIKTOK: ' + (byPlatform.TIKTOK || 0).toLocaleString('vi-VN') + '\n' +
+      '  • ✉️ MAIL: ' + (byPlatform.MAIL || 0).toLocaleString('vi-VN') + '\n' +
+      '  • 📘 FACEBOOK: ' + (byPlatform.FACEBOOK || 0).toLocaleString('vi-VN') + '\n\n' +
+      '🩺 Sức khỏe kiểm định thực tế:\n' +
+      '  • 🟢 LIVE: ' + (byHealth.LIVE || 0).toLocaleString('vi-VN') + '\n' +
+      '  • 🟡 IVS_PENDING: ' + (byHealth.IVS_PENDING || 0).toLocaleString('vi-VN') + '\n' +
+      '  • 🔴 DEAD: ' + (byHealth.DEAD || 0).toLocaleString('vi-VN') + '\n' +
+      '  • ⚪ Chưa check: ' + (byHealth.UNKNOWN || 0).toLocaleString('vi-VN') + '\n\n' +
+      '📈 Trạng thái giao dịch:\n' +
+      '  • Sẵn bán (AVAILABLE): ' + (byStatus.AVAILABLE || 0).toLocaleString('vi-VN') + '\n' +
+      '  • Đã bán (SOLD): ' + (byStatus.SOLD || 0).toLocaleString('vi-VN') + '\n' +
+      '  • Đã dùng (USED): ' + (byStatus.USED || 0).toLocaleString('vi-VN') + '\n\n' +
+      '💎 Chất lượng:\n' +
+      '  • 🍪 Có Cookie: ' + (byQuality.has_cookie || 0).toLocaleString('vi-VN') + '\n' +
+      '  • ✉️ Có Email: ' + (byQuality.has_email || 0).toLocaleString('vi-VN');
 
     if (ui) ui.alert('THỐNG KÊ KHO TẬP TRUNG', statsMsg, ui.ButtonSet.OK);
 
@@ -2122,7 +2145,7 @@ function saveSheetIndexToDb() {
   }
 
   const props = PropertiesService.getScriptProperties();
-  const baseUrl = props.getProperty('ARMS_BASE_URL');
+  const baseUrl = props.getProperty('ARMS_API_BASE_URL') || props.getProperty('ARMS_BASE_URL');
   const apiKey = props.getProperty('ARMS_API_KEY');
   if (!baseUrl) {
     ui.alert("Lỗi", "Chưa cấu hình API URL. Vui lòng chạy Setup Wizard trước.", ui.ButtonSet.OK);
@@ -2153,7 +2176,8 @@ function saveSheetIndexToDb() {
       muteHttpExceptions: true
     });
 
-    if (response.getResponseCode() === 200) {
+    const code = response.getResponseCode();
+    if (code >= 200 && code < 300) {
       ui.alert("Thành Công 🎉", "Đã lưu " + sheets.length + " file trang tính vào Database MongoDB an toàn!", ui.ButtonSet.OK);
     } else {
       ui.alert("Lỗi", "Server phản hồi lỗi: " + response.getContentText(), ui.ButtonSet.OK);
@@ -2170,7 +2194,7 @@ function restoreSheetIndexFromDb() {
   const ui = SpreadsheetApp.getUi();
   const activeSs = SpreadsheetApp.getActiveSpreadsheet();
   const props = PropertiesService.getScriptProperties();
-  const baseUrl = props.getProperty('ARMS_BASE_URL');
+  const baseUrl = props.getProperty('ARMS_API_BASE_URL') || props.getProperty('ARMS_BASE_URL');
   const apiKey = props.getProperty('ARMS_API_KEY');
   if (!baseUrl) {
     ui.alert("Lỗi", "Chưa cấu hình API URL. Vui lòng chạy Setup Wizard trước.", ui.ButtonSet.OK);
@@ -2185,7 +2209,8 @@ function restoreSheetIndexFromDb() {
       muteHttpExceptions: true
     });
 
-    if (response.getResponseCode() !== 200) {
+    const code = response.getResponseCode();
+    if (code < 200 || code >= 300) {
       ui.alert("Lỗi", "Server phản hồi lỗi: " + response.getContentText(), ui.ButtonSet.OK);
       return;
     }

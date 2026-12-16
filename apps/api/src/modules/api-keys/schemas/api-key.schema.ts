@@ -16,7 +16,7 @@ export interface IApiKeyDocument extends Document {
 export const ApiKeySchema = new Schema<IApiKeyDocument>({
   name: { type: String, required: true, trim: true },
   key_prefix: { type: String, required: true, index: true },
-  key_hash: { type: String, required: true },
+  key_hash: { type: String, required: true, unique: true },
   scopes: { 
     type: [String], 
     default: ['READ_ACCOUNTS'], 

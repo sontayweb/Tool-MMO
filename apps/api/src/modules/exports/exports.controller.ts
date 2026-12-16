@@ -14,14 +14,15 @@ export class ExportsController {
   @Post()
   @Roles('OWNER', 'MANAGER')
   async createExport(
-    @Body() body: { filter: any; format: string; columns?: string[] },
+    @Body() body: { filter: any; format: string; columns?: string[]; mark_as_used_after_export?: boolean; markAsUsed?: boolean },
     @Request() req: any
   ) {
     return this.exportsService.createJob(
       body.filter || {},
       body.format || 'txt_all',
       body.columns || [],
-      req.user.username
+      req.user.username,
+      !!(body.mark_as_used_after_export || body.markAsUsed)
     );
   }
 

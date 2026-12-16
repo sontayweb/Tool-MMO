@@ -2,7 +2,7 @@ import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { Job } from 'bullmq';
-import { IAccount, IScanBatch, UsernameNormalizer, HeaderMapper, AccountParser, CryptoService } from '@arms/shared';
+import { IAccount, IScanBatch, UsernameNormalizer, HeaderMapper, AccountParser, CryptoService, extractCellText, PLATFORM_FALLBACK_DEFAULT } from '@arms/shared';
 import * as ExcelJS from 'exceljs';
 import * as fs from 'fs';
 import Redis from 'ioredis';
@@ -19,7 +19,7 @@ export class ScanProcessor extends WorkerHost {
     super();
     // Connect to Redis for caching
     try {
-      this.redisClient = new Redis(process.env.REDIS_URL || 'redis://localhost:6380');
+      this.redisClient = new Redis(process.env.REDIS_URL || 'redis://localhost:6379');
     } catch (err) {
       console.warn('Redis connection failed in worker. Proceeding without Redis set cache:', err);
     }
@@ -118,7 +118,7 @@ export class ScanProcessor extends WorkerHost {
         // Read all rows
         for (let r = startRow; r <= worksheet.rowCount; r++) {
           const row = worksheet.getRow(r);
-          
+
           // Check if row is empty
           let isEmpty = true;
           row.eachCell((cell) => {
@@ -147,19 +147,16 @@ export class ScanProcessor extends WorkerHost {
 
           const rowArray: any[] = [];
           row.eachCell({ includeEmpty: true }, (cell) => {
-            let val = cell.value;
-            if (val && typeof val === 'object') {
-              val = (val as any).text || (val as any).result || JSON.stringify(val);
-            }
-            rowArray.push(val !== undefined && val !== null ? String(val).trim() : '');
+            rowArray.push(extractCellText(cell.value));
           });
 
-          // Sử dụng Universal AccountParser nhận diện thông minh
-          // Truyền platform từ batch metadata để tránh parser tự đoán sai
+          // Sử dụng Universal AccountParser nhận diện thông minh:
+          // Chỉ khóa cứng platform khi batch được chỉ định tường minh (không phải AUTO)
+          const batchPlat = ((batch as any).platform || 'AUTO').toUpperCase();
           const parsed = AccountParser.parseRow(rowArray, r, {
             source_file: batch.file_name,
             source_tab: sheetName,
-            default_platform: (batch as any).platform || 'SHOPEE'
+            default_platform: batchPlat === 'AUTO' ? 'AUTO' : batchPlat
           });
 
           // Lấy dòng gốc từ Google Sheets
@@ -193,7 +190,9 @@ export class ScanProcessor extends WorkerHost {
 
           const usernameNorm = parsed.username_normalized;
           username = parsed.username;
-          const targetPlatform = (parsed.platform && parsed.platform !== 'OTHER') ? parsed.platform : ((batch as any).platform || 'SHOPEE');
+          const targetPlatform = (parsed.platform && parsed.platform !== 'OTHER')
+            ? parsed.platform
+            : (batchPlat !== 'AUTO' ? batchPlat : PLATFORM_FALLBACK_DEFAULT);
           if (!parsed.is_valid) {
             sheetError++;
             totalError++;
@@ -256,7 +255,14 @@ export class ScanProcessor extends WorkerHost {
             setFields['quality.has_email'] = true;
           }
           if (email_password_enc) setFields.email_password_enc = email_password_enc;
-          if (parsed.custom_metadata) setFields.custom_metadata = parsed.custom_metadata;
+          if (parsed.recovery_email) setFields.recovery_email = parsed.recovery_email;
+          if (parsed.custom_metadata && typeof parsed.custom_metadata === 'object') {
+            for (const [k, v] of Object.entries(parsed.custom_metadata)) {
+              if (v !== undefined && v !== null && k !== 'mail_oauth2' && k !== 'check_response') {
+                setFields[`custom_metadata.${k}`] = v;
+              }
+            }
+          }
 
           const compositeKey = `${targetPlatform}:${usernameNorm}`;
           const isDuplicate = existingUsernames.has(compositeKey);
@@ -266,7 +272,12 @@ export class ScanProcessor extends WorkerHost {
             totalDuplicate++;
             bulkOps.push({
               updateOne: {
-                filter: { platform: targetPlatform, username_normalized: usernameNorm },
+                // CHỐNG BÁN TRÙNG TUYỆT ĐỐI (Rule 14): Không ghi đè tài khoản SOLD / USED
+                filter: {
+                  platform: targetPlatform,
+                  username_normalized: usernameNorm,
+                  status: { $nin: ['SOLD', 'USED'] }
+                },
                 update: {
                   $set: setFields,
                   $push: {
@@ -290,20 +301,23 @@ export class ScanProcessor extends WorkerHost {
             sheetNew++;
             totalNew++;
             existingUsernames.add(compositeKey);
-            
+
             // Add to Redis (fire & forget)
             if (this.redisClient) {
-              this.redisClient.sadd('arms:account:usernames:v1', compositeKey).catch(() => {});
+              this.redisClient.sadd('arms:account:usernames:v1', compositeKey).catch(() => { });
             }
 
             bulkOps.push({
               updateOne: {
-                filter: { platform: targetPlatform, username_normalized: usernameNorm },
+                filter: {
+                  platform: targetPlatform,
+                  username_normalized: usernameNorm,
+                  status: { $nin: ['SOLD', 'USED'] }
+                },
                 update: {
                   $setOnInsert: {
                     username: username,
                     username_normalized: usernameNorm,
-                    platform: targetPlatform,
                     status: 'AVAILABLE',
                     'metadata.first_scan_at': new Date(),
                     tags: []
@@ -331,7 +345,9 @@ export class ScanProcessor extends WorkerHost {
 
           // Commit to DB in chunks of 1000
           if (bulkOps.length >= 1000) {
-            await this.accountModel.bulkWrite(bulkOps, { ordered: false });
+            try {
+              await this.accountModel.bulkWrite(bulkOps, { ordered: false });
+            } catch { /* Bỏ qua E11000 từ tài khoản SOLD/USED được bảo vệ */ }
             bulkOps.length = 0;
           }
         }
@@ -348,7 +364,9 @@ export class ScanProcessor extends WorkerHost {
 
       // Flush remaining operations
       if (bulkOps.length > 0) {
-        await this.accountModel.bulkWrite(bulkOps, { ordered: false });
+        try {
+          await this.accountModel.bulkWrite(bulkOps, { ordered: false });
+        } catch { /* Bỏ qua E11000 từ tài khoản SOLD/USED được bảo vệ */ }
       }
 
       // 3. Update ScanBatch metadata

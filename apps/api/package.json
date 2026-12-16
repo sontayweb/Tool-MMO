@@ -1,8 +1,8 @@
 {
-  "name": "api",
-  "version": "0.0.1",
-  "description": "",
-  "author": "",
+  "name": "@arms/api",
+  "version": "2.0.0",
+  "description": "ARMS Enterprise Core REST API & Medallion Data Warehouse Engine",
+  "author": "ARMS Enterprise",
   "private": true,
   "license": "UNLICENSED",
   "scripts": {

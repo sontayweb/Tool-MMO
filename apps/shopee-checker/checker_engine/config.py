@@ -12,15 +12,19 @@ if sys.platform == "win32" and hasattr(sys.stdout, "reconfigure"):
     except Exception:
         pass
 
-# Paths
+# Paths (load root arms-platform/.env first, then local checker .env)
 BASE_DIR = Path(__file__).resolve().parent.parent
-load_dotenv(BASE_DIR / ".env")
+ARMS_ROOT_DIR = BASE_DIR.parent.parent
+if (ARMS_ROOT_DIR / ".env").exists():
+    load_dotenv(ARMS_ROOT_DIR / ".env", override=False)
+if (BASE_DIR / ".env").exists():
+    load_dotenv(BASE_DIR / ".env", override=False)
 
 DATA_DIR = BASE_DIR / "data"
 LOGS_DIR = BASE_DIR / "logs"
 
-# MongoDB & Redis Settings
-MONGO_URI = os.getenv("MONGO_URI", "mongodb://localhost:27017")
+# MongoDB & Redis Settings (sync with root MONGODB_URI -> arms_v2)
+MONGO_URI = os.getenv("MONGODB_URI") or os.getenv("MONGO_URI", "mongodb://localhost:27017/arms_v2")
 MONGO_DB_NAME = os.getenv("MONGO_DB_NAME", "ShopeeTool")
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 

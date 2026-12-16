@@ -28,15 +28,15 @@ async function bootstrap() {
 
   // Swagger API Documentation Setup
   const swaggerConfig = new DocumentBuilder()
-    .setTitle('ARMS Data Warehouse API v4.0')
+    .setTitle('ARMS Enterprise — Account Resource & Live-Check DWH API')
     .setDescription(`
-      Enterprise Account Resource Management System (ARMS DWH) REST API Documentation.
+      ARMS Enterprise (Account Resource Management & Live-Check Data Warehouse) REST API Documentation.
       
       ## Xác thực:
       - **JWT Bearer Token**: Dành cho Web Dashboard Admin / Manager / Member.
       - **Service Key (\`x-arms-service-key\` hoặc \`x-arms-api-key\`)**: Dành cho tool Python/Node/C# ngoại vi (Shopee Checker, Web Shop, Tool Nuôi).
     `)
-    .setVersion('4.0')
+    .setVersion('2.0')
     .addBearerAuth()
     .addApiKey({ type: 'apiKey', name: 'x-arms-service-key', in: 'header' }, 'x-arms-service-key')
     .addTag('accounts', 'Quản lý tài khoản, Ingest và Consume tự động')

@@ -1,13 +1,14 @@
 {
   "name": "@arms/shared",
-  "version": "1.0.0",
+  "version": "2.0.0",
+  "description": "ARMS Enterprise Shared Schemas, Crypto, Smart Parser & Domain Rules",
   "private": true,
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "scripts": {
     "build": "tsc",
     "watch": "tsc -w",
-    "test": "jest"
+    "test": "node --no-experimental-webstorage ../../node_modules/jest/bin/jest.js"
   },
   "dependencies": {
     "mongoose": "^8.2.0"

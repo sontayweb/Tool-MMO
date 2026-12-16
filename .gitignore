@@ -19,6 +19,15 @@ out/
 google_token.json
 client_secret_*.json
 credentials.json
+config/credentials/*.json
+archive/
+Outlook-Oauth-GetToken-main/
+docs/outlook_flow_trace.json
+uploads/
+exports/
+backup/
+backups/
+data/
 
 # Logs & Temp
 logs/
@@ -39,8 +48,6 @@ Thumbs.db
 # Backup archives & database dumps
 *.tar.gz
 *.zip
-backups/
-data/
 
 # Python caches
 __pycache__/

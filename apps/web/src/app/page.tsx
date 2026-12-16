@@ -42,11 +42,8 @@ import { BulkActionBar } from '../components/accounts/BulkActionBar';
 import { AccountDetailModal } from '../components/accounts/AccountDetailModal';
 import { SmartExportDialog } from '../components/accounts/SmartExportDialog';
 import { LiveCheckerModal } from '../components/accounts/LiveCheckerModal';
-import { FarmMatrixView } from '../components/farm/FarmMatrixView';
 import { DriveIngressHub } from '../components/ingress/DriveIngressHub';
-import { SystemLogsView } from '../components/dashboard/SystemLogsView';
 import { AccountSanitationView } from '../components/accounts/AccountSanitationView';
-import { CrmDashboardView } from '../components/crm/CrmDashboardView';
 import { AddAccountModal } from '../components/accounts/AddAccountModal';
 
 export default function App() {
@@ -114,6 +111,7 @@ export default function App() {
   // Tab 1: Overview & Stats State
   const [stats, setStats] = useState<any>(null);
   const [analytics, setAnalytics] = useState<any>(null);
+  const [ecosystem, setEcosystem] = useState<any>(null);
   const [isRefreshingGlobal, setIsRefreshingGlobal] = useState(false);
 
   // Tab 2: Accounts State
@@ -138,54 +136,26 @@ export default function App() {
   });
   const [exportAccountsLoading, setExportAccountsLoading] = useState(false);
 
-  // Tab 3: Offline Import State
+  // Tab 3: Offline Import & Local .TXT Collection State
   const [importFile, setImportFile] = useState<File | null>(null);
   const [importPreviewData, setImportPreviewData] = useState<any>(null);
   const [importLoading, setImportLoading] = useState(false);
-  const [importPlatform, setImportPlatform] = useState<'SHOPEE' | 'TIKTOK' | 'FACEBOOK'>('SHOPEE');
+  const [importPlatform, setImportPlatform] = useState<'AUTO' | 'SHOPEE' | 'TIKTOK' | 'FACEBOOK' | 'MAIL'>('AUTO');
   const [dupScanLoading, setDupScanLoading] = useState(false);
   const [dupScanResult, setDupScanResult] = useState<any>(null);
+  const [localTxtInfo, setLocalTxtInfo] = useState<any>(null);
+  const [localTxtFolder, setLocalTxtFolder] = useState<'ALL' | 'shopee' | 'tiktok' | 'chua_gan_nhan'>('ALL');
+  const [localTxtLoading, setLocalTxtLoading] = useState(false);
+  const [localTxtPreview, setLocalTxtPreview] = useState<any>(null);
 
   // Tab 4: Quick Lookup State
   const [lookupText, setLookupText] = useState('');
   const [lookupResults, setLookupResults] = useState<any[]>([]);
   const [lookupLoading, setLookupLoading] = useState(false);
 
-  // Tab 5: Exports State
-  const [exportsList, setExportsList] = useState<any[]>([]);
-  const [exportPlatform, setExportPlatform] = useState('ALL');
-  const [exportStatus, setExportStatus] = useState('AVAILABLE');
-  const [exportFormat, setExportFormat] = useState('TXT');
-  const [exportMarkUsed, setExportMarkUsed] = useState(false);
-  const [exportLoading, setExportLoading] = useState(false);
-
   // Tab 6: Backups State
   const [backupsList, setBackupsList] = useState<any[]>([]);
   const [backupLoading, setBackupLoading] = useState(false);
-
-  // Tab 7: API Keys State
-  const [apiKeysList, setApiKeysList] = useState<any[]>([]);
-  const [newKeyName, setNewKeyName] = useState('');
-  const [newKeyScopes, setNewKeyScopes] = useState<string[]>(['READ_ACCOUNTS']);
-  const [newlyCreatedKey, setNewlyCreatedKey] = useState<any>(null);
-  const [apiKeyLoading, setApiKeyLoading] = useState(false);
-
-  // Tab 8: Teams & Users State
-  const [usersList, setUsersList] = useState<any[]>([]);
-  const [newMemberUsername, setNewMemberUsername] = useState('');
-  const [newMemberPassword, setNewMemberPassword] = useState('');
-  const [newMemberDisplayName, setNewMemberDisplayName] = useState('');
-  const [newMemberTeam, setNewMemberTeam] = useState('TEAM_HA_NOI');
-  const [newMemberRole, setNewMemberRole] = useState<'MEMBER' | 'MANAGER' | 'VIEWER'>('MEMBER');
-  const [memberLoading, setMemberLoading] = useState(false);
-
-  // Tab 9: System Logs State
-  const [systemLogsData, setSystemLogsData] = useState<any>(null);
-  const [systemLogsLoading, setSystemLogsLoading] = useState(false);
-  const [systemLogsAutoScroll, setSystemLogsAutoScroll] = useState(true);
-  const [systemLogsFilterLevel, setSystemLogsFilterLevel] = useState('ALL');
-  const [systemLogsSearch, setSystemLogsSearch] = useState('');
-  const logTerminalRef = useRef<HTMLDivElement>(null);
 
   // Show Toast helper
   const showToast = (message: string, type: 'success' | 'error' | 'info' = 'success') => {
@@ -209,20 +179,15 @@ export default function App() {
     localStorage.setItem('arms_theme', nextTheme);
   };
 
-  // Valid tab types list
+  // Valid tab types list (7 lean core modules)
   const validTabs: TabType[] = [
     'overview',
     'accounts',
+    'ingress',
     'import',
     'lookup',
-    'exports',
-    'backups',
-    'apikeys',
-    'teams',
-    'systemlogs',
-    'farm',
-    'crm',
     'sanitation',
+    'backups',
   ];
 
   // Helper to switch tab and sync URL hash + localStorage
@@ -280,20 +245,10 @@ export default function App() {
     if (isLoggedIn) {
       fetchDashboardStats();
       if (activeTab === 'accounts') fetchAccounts(1);
-      if (activeTab === 'exports') fetchExports();
+      if (activeTab === 'import') fetchLocalTxtSummary();
       if (activeTab === 'backups') fetchBackups();
-      if (activeTab === 'apikeys') fetchApiKeys();
-      if (activeTab === 'teams') fetchTeamsAndUsers();
-      if (activeTab === 'systemlogs') fetchSystemLogs();
     }
   }, [isLoggedIn, activeTab]);
-
-  // Reactive auto-fetch for accounts whenever select filters change
-  useEffect(() => {
-    if (isLoggedIn && activeTab === 'accounts') {
-      fetchAccounts(1, accountFilters);
-    }
-  }, [accountFilters.platform, accountFilters.status, accountFilters.data_quality, accountFilters.limit]);
 
   // Handle Login
   const handleLogin = async (e: React.FormEvent) => {
@@ -331,16 +286,18 @@ export default function App() {
     });
   };
 
-  // Fetch Dashboard Stats & Analytics
+  // Fetch Dashboard Stats, Analytics & V2.5 Ecosystem Telemetry
   const fetchDashboardStats = async () => {
     try {
       setIsRefreshingGlobal(true);
-      const [statsData, analyticsData] = await Promise.all([
+      const [statsData, analyticsData, ecosystemData] = await Promise.all([
         api.getStats(),
         api.getAnalytics().catch(() => null),
+        api.getEcosystemOverview().catch(() => null),
       ]);
       setStats(statsData);
       setAnalytics(analyticsData);
+      setEcosystem(ecosystemData);
     } catch (err: any) {
       console.error('Failed to fetch dashboard stats', err);
     } finally {
@@ -358,6 +315,11 @@ export default function App() {
         platform: currentFilters.platform === 'ALL' ? undefined : currentFilters.platform,
         status: currentFilters.status === 'ALL' ? undefined : currentFilters.status,
         machine_id: currentFilters.machine_id ? currentFilters.machine_id.trim() : undefined,
+        source_file: currentFilters.source_file ? currentFilters.source_file.trim() : undefined,
+        managed_by: currentFilters.managed_by ? currentFilters.managed_by.trim() : undefined,
+        team: currentFilters.team && currentFilters.team !== 'ALL' ? currentFilters.team : undefined,
+        date_from: currentFilters.date_from || undefined,
+        date_to: currentFilters.date_to || undefined,
         search: currentFilters.search ? currentFilters.search.trim() : undefined,
         data_quality: currentFilters.data_quality || undefined,
       });
@@ -424,7 +386,8 @@ export default function App() {
       description: 'Hệ thống sẽ tự động chuyển trạng thái thành SOLD và sao chép toàn bộ định dạng gửi khách.',
       onSubmit: async (soldTo) => {
         try {
-          await api.markSold(selectedUsernames, soldTo);
+          const activePlatform = accountFilters.platform !== 'ALL' ? accountFilters.platform : undefined;
+          await api.markSold(selectedUsernames, soldTo, undefined, undefined, undefined, activePlatform);
           handleQuickCopy('full');
           showToast(`Đã bán thành công cho ${soldTo}!`, 'success');
           setSelectedUsernames([]);
@@ -449,7 +412,8 @@ export default function App() {
       variant: 'warning',
       onConfirm: async () => {
         try {
-          await api.markUsed(selectedUsernames);
+          const activePlatform = accountFilters.platform !== 'ALL' ? accountFilters.platform : undefined;
+          await api.markUsed(selectedUsernames, undefined, activePlatform);
           showToast(`Đã chuyển ${selectedUsernames.length} tài khoản sang USED`, 'success');
           setSelectedUsernames([]);
           setConfirmDialog((prev) => ({ ...prev, isOpen: false }));
@@ -474,7 +438,8 @@ export default function App() {
       variant: 'amber',
       onSubmit: async (reason) => {
         try {
-          await api.blacklist(selectedUsernames, reason);
+          const activePlatform = accountFilters.platform !== 'ALL' ? accountFilters.platform : undefined;
+          await api.blacklist(selectedUsernames, reason, activePlatform);
           showToast(`Đã đưa ${selectedUsernames.length} tài khoản vào Blacklist!`, 'info');
           setSelectedUsernames([]);
           setInputDialog((prev) => ({ ...prev, isOpen: false }));
@@ -498,7 +463,8 @@ export default function App() {
       variant: 'danger',
       onConfirm: async () => {
         try {
-          await api.deleteAccounts(selectedUsernames);
+          const activePlatform = accountFilters.platform !== 'ALL' ? accountFilters.platform : undefined;
+          await api.deleteAccounts(selectedUsernames, activePlatform);
           showToast(`Đã chuyển ${selectedUsernames.length} tài khoản vào Thùng Rác!`, 'info');
           setSelectedUsernames([]);
           setConfirmDialog((prev) => ({ ...prev, isOpen: false }));
@@ -522,7 +488,8 @@ export default function App() {
       variant: 'success',
       onConfirm: async () => {
         try {
-          const res = await api.restoreAccountsFromTrash(selectedUsernames);
+          const activePlatform = accountFilters.platform !== 'ALL' ? accountFilters.platform : undefined;
+          const res = await api.restoreAccountsFromTrash(selectedUsernames, activePlatform);
           showToast(`Khôi phục thành công ${res.restored_count} tài khoản về kho!`, 'success');
           setSelectedUsernames([]);
           setConfirmDialog((prev) => ({ ...prev, isOpen: false }));
@@ -546,7 +513,8 @@ export default function App() {
       variant: 'warning',
       onConfirm: async () => {
         try {
-          const res = await api.autoFixAccounts(selectedUsernames);
+          const activePlatform = accountFilters.platform !== 'ALL' ? accountFilters.platform : undefined;
+          const res = await api.autoFixAccounts(selectedUsernames, activePlatform);
           showToast(`Khôi phục hoàn tất: Đã xử lý thành công ${res.fixed} tài khoản, phát hiện ${res.failed_duplicate} bản ghi trùng lặp!`, 'info');
           setSelectedUsernames([]);
           setConfirmDialog((prev) => ({ ...prev, isOpen: false }));
@@ -568,6 +536,11 @@ export default function App() {
         platform: accountFilters.platform === 'ALL' ? undefined : accountFilters.platform,
         status: accountFilters.status === 'ALL' ? undefined : accountFilters.status,
         machine_id: accountFilters.machine_id ? accountFilters.machine_id.trim() : undefined,
+        source_file: accountFilters.source_file ? accountFilters.source_file.trim() : undefined,
+        managed_by: accountFilters.managed_by ? accountFilters.managed_by.trim() : undefined,
+        team: accountFilters.team && accountFilters.team !== 'ALL' ? accountFilters.team : undefined,
+        date_from: accountFilters.date_from || undefined,
+        date_to: accountFilters.date_to || undefined,
         search: accountFilters.search ? accountFilters.search.trim() : undefined,
         data_quality: accountFilters.data_quality || undefined,
       });
@@ -577,6 +550,62 @@ export default function App() {
     } finally {
       setExportAccountsLoading(false);
     }
+  };
+
+  // Local Collected .TXT (136 files) Handlers
+  const fetchLocalTxtSummary = async () => {
+    try {
+      const res = await api.getLocalTxtFiles();
+      setLocalTxtInfo(res);
+    } catch {}
+  };
+
+  const handlePreviewLocalTxt = async () => {
+    setLocalTxtLoading(true);
+    try {
+      const res = await api.ingestLocalTxt({
+        folder: localTxtFolder,
+        mode: 'preview',
+        target_layer: 'RAW_AND_CORE'
+      });
+      setLocalTxtPreview(res);
+      showToast(`Đã phân tích ${res.files_scanned} file .txt: ${res.unique_valid_accounts} tài khoản hợp lệ!`, 'info');
+    } catch (err: any) {
+      showToast(err.message || 'Lỗi phân tích kho file .txt', 'error');
+    } finally {
+      setLocalTxtLoading(false);
+    }
+  };
+
+  const handleCommitLocalTxt = async () => {
+    setConfirmDialog({
+      isOpen: true,
+      title: 'Nạp Kho 136 File .TXT Vào Hệ Thống (RAW & CORE)',
+      message: 'Hệ thống sẽ nạp toàn bộ các tài khoản hợp lệ từ data/collected_accounts_txt vào tầng RAW (raw_accounts) và tầng Kho (accounts), mã hóa AES-256 và bảo vệ tuyệt đối các tài khoản SOLD/USED.',
+      confirmText: 'Nạp Toàn Bộ Ngay',
+      variant: 'success',
+      onConfirm: async () => {
+        setLocalTxtLoading(true);
+        try {
+          const res = await api.ingestLocalTxt({
+            folder: localTxtFolder,
+            mode: 'commit',
+            target_layer: 'RAW_AND_CORE'
+          });
+          showToast(
+            `Hoàn tất nạp ${res.files_scanned} file .txt! Tầng RAW: +${res.raw_layer?.inserted || 0} mới; Kho Chính: +${res.core_layer?.inserted || 0} mới, ${res.core_layer?.updated || 0} cập nhật.`,
+            'success'
+          );
+          setLocalTxtPreview(null);
+          setConfirmDialog(prev => ({ ...prev, isOpen: false }));
+          fetchDashboardStats();
+        } catch (err: any) {
+          showToast(err.message || 'Lỗi khi nạp kho file .txt', 'error');
+        } finally {
+          setLocalTxtLoading(false);
+        }
+      }
+    });
   };
 
   // Tab 3: Offline Import Handlers
@@ -631,8 +660,9 @@ export default function App() {
     setDupScanLoading(true);
     try {
       const res = await api.scanDuplicates();
-      setDupScanResult(res);
-      showToast(`Quét xong! Tìm thấy ${res.duplicate_groups_count || 0} nhóm nick bị trùng lặp`, 'info');
+      const dupCount = (res.total_duplicate_groups || 0) + (res.total_isolated_duplicates || 0);
+      setDupScanResult({ ...res, duplicate_groups_count: dupCount });
+      showToast(`Quét xong! Tìm thấy ${dupCount} bản ghi/nhóm trùng lặp`, 'info');
     } catch (err: any) {
       showToast(err.message || 'Lỗi quét trùng', 'error');
     } finally {
@@ -650,7 +680,7 @@ export default function App() {
       onConfirm: async () => {
         try {
           const res = await api.cleanDuplicates();
-          showToast(`Đã làm sạch thành công: xóa ${res.cleaned_count || 0} bản ghi rác`, 'success');
+          showToast(`Đã làm sạch thành công: cô lập ${res.cleaned_count || 0} bản ghi trùng`, 'success');
           setDupScanResult(null);
           setConfirmDialog((prev) => ({ ...prev, isOpen: false }));
           fetchDashboardStats();
@@ -673,41 +703,15 @@ export default function App() {
     setLookupLoading(true);
     try {
       const res = await api.lookupBulk(usernames);
-      setLookupResults(res.results || []);
-      showToast(`Đã tra cứu xong ${res.results?.length || 0} tài khoản`, 'info');
+      const foundItems = (res.found || res.results || []).map((item: any) => ({ ...item, found: true }));
+      const notFoundItems = (res.not_found || []).map((u: string) => ({ username: u, found: false }));
+      const combined = [...foundItems, ...notFoundItems];
+      setLookupResults(combined);
+      showToast(`Đã tra cứu xong: tìm thấy ${foundItems.length}/${usernames.length} tài khoản`, 'info');
     } catch (err: any) {
       showToast(err.message || 'Lỗi tra cứu', 'error');
     } finally {
       setLookupLoading(false);
-    }
-  };
-
-  // Tab 5: Exports Handlers
-  const fetchExports = async () => {
-    try {
-      const res = await api.getExports();
-      setExportsList(Array.isArray(res) ? res : (res?.exports || []));
-    } catch (err) {
-      console.error(err);
-      setExportsList([]);
-    }
-  };
-
-  const handleCreateExport = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setExportLoading(true);
-    try {
-      const filter: any = {};
-      if (exportPlatform !== 'ALL') filter.platform = exportPlatform;
-      if (exportStatus !== 'ALL') filter.status = exportStatus;
-
-      await api.createExport(filter, exportFormat, undefined, exportMarkUsed);
-      showToast('Đã tạo tác vụ xuất file thành công!', 'success');
-      fetchExports();
-    } catch (err: any) {
-      showToast(err.message || 'Lỗi tạo tác vụ xuất', 'error');
-    } finally {
-      setExportLoading(false);
     }
   };
 
@@ -793,128 +797,6 @@ export default function App() {
     });
   };
 
-  // Tab 7: API Keys Handlers
-  const fetchApiKeys = async () => {
-    try {
-      const res = await api.getApiKeys();
-      setApiKeysList(Array.isArray(res) ? res : (res?.keys || []));
-    } catch (err) {
-      console.error(err);
-      setApiKeysList([]);
-    }
-  };
-
-  const handleCreateApiKey = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newKeyName.trim()) return;
-    setApiKeyLoading(true);
-    try {
-      const res = await api.createApiKey(newKeyName, newKeyScopes, 365);
-      setNewlyCreatedKey(res);
-      setNewKeyName('');
-      showToast('Đã tạo API Key thành công!', 'success');
-      fetchApiKeys();
-    } catch (err: any) {
-      showToast(err.message || 'Lỗi tạo API Key', 'error');
-    } finally {
-      setApiKeyLoading(false);
-    }
-  };
-
-  const handleRevokeApiKey = (id: string) => {
-    setConfirmDialog({
-      isOpen: true,
-      title: 'Thu hồi khóa API Key này?',
-      message: 'Các tool ngoại vi đang sử dụng khóa này sẽ ngay lập tức bị ngắt kết nối khỏi Data Warehouse.',
-      confirmText: 'Thu hồi ngay',
-      variant: 'danger',
-      onConfirm: async () => {
-        try {
-          await api.revokeApiKey(id);
-          showToast('Đã thu hồi API Key.', 'info');
-          setConfirmDialog((prev) => ({ ...prev, isOpen: false }));
-          fetchApiKeys();
-        } catch (err: any) {
-          showToast(err.message || 'Lỗi thu hồi', 'error');
-        }
-      },
-    });
-  };
-
-  // Tab 8: Teams & Users Handlers
-  const fetchTeamsAndUsers = async () => {
-    try {
-      const res = await api.getUsers();
-      setUsersList(Array.isArray(res) ? res : (res?.users || []));
-    } catch (err) {
-      console.error(err);
-      setUsersList([]);
-    }
-  };
-
-  const handleCreateMember = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setMemberLoading(true);
-    try {
-      await api.createUser({
-        username: newMemberUsername,
-        password: newMemberPassword,
-        role: newMemberRole,
-        team: newMemberTeam,
-        display_name: newMemberDisplayName || newMemberUsername,
-      });
-      showToast(`Đã tạo nhân viên ${newMemberUsername} thành công!`, 'success');
-      setNewMemberUsername('');
-      setNewMemberPassword('');
-      setNewMemberDisplayName('');
-      fetchTeamsAndUsers();
-    } catch (err: any) {
-      showToast(err.message || 'Lỗi tạo tài khoản nhân viên', 'error');
-    } finally {
-      setMemberLoading(false);
-    }
-  };
-
-  const handleDeleteMember = (id: string, memberUsername: string) => {
-    setConfirmDialog({
-      isOpen: true,
-      title: `Xóa tài khoản nhân viên @${memberUsername}?`,
-      message: 'Tài khoản này sẽ không thể đăng nhập vào ARMS nữa.',
-      confirmText: 'Xóa nhân viên',
-      variant: 'danger',
-      onConfirm: async () => {
-        try {
-          await api.deleteUser(id);
-          showToast(`Đã xóa nhân viên @${memberUsername}`, 'info');
-          setConfirmDialog((prev) => ({ ...prev, isOpen: false }));
-          fetchTeamsAndUsers();
-        } catch (err: any) {
-          showToast(err.message || 'Lỗi khi xóa nhân viên', 'error');
-        }
-      },
-    });
-  };
-
-  // Tab 9: System Logs Handlers
-  const fetchSystemLogs = async () => {
-    setSystemLogsLoading(true);
-    try {
-      const res = await api.getSystemLogs(200);
-      setSystemLogsData(res);
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setSystemLogsLoading(false);
-    }
-  };
-
-  // Auto-scroll logs terminal
-  useEffect(() => {
-    if (activeTab === 'systemlogs' && systemLogsAutoScroll && logTerminalRef.current) {
-      logTerminalRef.current.scrollTop = logTerminalRef.current.scrollHeight;
-    }
-  }, [systemLogsData, activeTab, systemLogsAutoScroll]);
-
   // ----------------------------------------------------
   // RENDER: AUTH VERIFICATION STATE (Prevents Login Flash)
   // ----------------------------------------------------
@@ -953,8 +835,8 @@ export default function App() {
                 <Sparkles className="w-7 h-7 text-purple-400" />
               </div>
             </div>
-            <h1 className="text-2xl font-extrabold tracking-tight text-title">ARMS DWH v4.0</h1>
-            <p className="text-xs text-desc">Hệ Thống Quản Lý Kho Tài Khoản MMO Enterprise</p>
+            <h1 className="text-2xl font-extrabold tracking-tight text-title">ARMS Enterprise</h1>
+            <p className="text-xs text-desc">Account Resource & Live-Check Data Warehouse</p>
           </div>
 
           {/* Error Banner */}
@@ -1142,6 +1024,7 @@ export default function App() {
             <DashboardOverview
               stats={stats}
               analytics={analytics}
+              ecosystem={ecosystem}
               onNavigateTab={(t) => handleTabChange(t)}
             />
           )}
@@ -1228,11 +1111,13 @@ export default function App() {
                   <span className="text-xs font-bold text-slate-900 dark:text-slate-100 uppercase tracking-wide">
                     Nền Tảng Đích:
                   </span>
-                  <div className="flex gap-1.5 bg-slate-100 dark:bg-slate-800/80 p-1 rounded-lg border border-slate-200 dark:border-slate-700">
+                  <div className="flex flex-wrap gap-1.5 bg-slate-100 dark:bg-slate-800/80 p-1 rounded-lg border border-slate-200 dark:border-slate-700">
                     {([
+                      { value: 'AUTO', label: '✨ Tự Nhận Diện' },
                       { value: 'SHOPEE', label: '🟠 Shopee' },
                       { value: 'TIKTOK', label: '🎵 TikTok' },
                       { value: 'FACEBOOK', label: '🔵 Facebook' },
+                      { value: 'MAIL', label: '✉️ Mail' },
                     ] as const).map(({ value, label }) => (
                       <button
                         key={value}
@@ -1270,6 +1155,74 @@ export default function App() {
                   )}
                 </div>
               </div>
+
+              {/* 1-Click Local Collected .TXT Importer Card (136 Files) */}
+              {localTxtInfo?.exists && (
+                <div className="p-4 rounded-xl border border-amber-500/30 bg-amber-500/5 dark:bg-amber-950/20 shadow-sm space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div>
+                      <div className="text-xs font-bold text-amber-600 dark:text-amber-400 flex items-center gap-2">
+                        <Database className="w-4 h-4" />
+                        <span>Kho File .TXT Đã Gom Trên Máy Tính ({localTxtInfo.total_files} files · {localTxtInfo.total_lines?.toLocaleString()} dòng)</span>
+                      </div>
+                      <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
+                        Thư mục: <code className="font-mono text-amber-600 dark:text-amber-300">data/collected_accounts_txt</code> (Shopee: {localTxtInfo.by_folder?.shopee?.files || 0} file · TikTok: {localTxtInfo.by_folder?.tiktok?.files || 0} file · Chưa gắn nhãn: {localTxtInfo.by_folder?.chua_gan_nhan?.files || 0} file)
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <select
+                        value={localTxtFolder}
+                        onChange={(e) => setLocalTxtFolder(e.target.value as any)}
+                        className="bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-800 dark:text-slate-200"
+                      >
+                        <option value="ALL">Tất cả ({localTxtInfo.total_files} file)</option>
+                        <option value="shopee">Thư mục Shopee ({localTxtInfo.by_folder?.shopee?.files || 0} file)</option>
+                        <option value="tiktok">Thư mục TikTok ({localTxtInfo.by_folder?.tiktok?.files || 0} file)</option>
+                        <option value="chua_gan_nhan">Chưa gắn nhãn ({localTxtInfo.by_folder?.chua_gan_nhan?.files || 0} file)</option>
+                      </select>
+                      <button
+                        type="button"
+                        onClick={handlePreviewLocalTxt}
+                        disabled={localTxtLoading}
+                        className="px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-800 hover:bg-slate-700 text-white flex items-center gap-1.5"
+                      >
+                        {localTxtLoading ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
+                        <span>Phân Tích Kho .TXT</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleCommitLocalTxt}
+                        disabled={localTxtLoading}
+                        className="px-3.5 py-1.5 rounded-lg text-xs font-bold bg-amber-600 hover:bg-amber-500 text-white flex items-center gap-1.5 shadow-sm"
+                      >
+                        <CheckCircle className="w-3.5 h-3.5" />
+                        <span>Nạp Vào Kho (RAW & CORE)</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {localTxtPreview && (
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-2 border-t border-amber-500/20 text-xs">
+                      <div className="p-2.5 rounded-lg bg-white/60 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800">
+                        <div className="text-[10px] text-slate-500">Số File Quét</div>
+                        <div className="text-sm font-bold font-mono text-title">{localTxtPreview.files_scanned} files</div>
+                      </div>
+                      <div className="p-2.5 rounded-lg bg-white/60 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800">
+                        <div className="text-[10px] text-slate-500">Tổng Dòng Đọc</div>
+                        <div className="text-sm font-bold font-mono text-title">{localTxtPreview.total_lines_read?.toLocaleString()}</div>
+                      </div>
+                      <div className="p-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30">
+                        <div className="text-[10px] text-emerald-400">Nick Hợp Lệ (Đã Khử Trùng)</div>
+                        <div className="text-sm font-bold font-mono text-emerald-400">{localTxtPreview.unique_valid_accounts?.toLocaleString()}</div>
+                      </div>
+                      <div className="p-2.5 rounded-lg bg-rose-500/10 border border-rose-500/30">
+                        <div className="text-[10px] text-rose-400">Dòng Rác / Tiêu Đề Bỏ Qua</div>
+                        <div className="text-sm font-bold font-mono text-rose-400">{localTxtPreview.invalid_lines?.toLocaleString()}</div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Upload Card */}
               <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/70 shadow-sm space-y-4">
@@ -1447,128 +1400,6 @@ export default function App() {
             </div>
           )}
 
-          {/* TAB 5: EXPORTS */}
-          {activeTab === 'exports' && (
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-              <div className="app-card rounded-2xl p-6 space-y-4 border border-[var(--border-subtle)]">
-                <h3 className="font-bold text-sm text-title flex items-center gap-2">
-                  <Download className="w-4 h-4 text-blue-400" />
-                  <span>Tạo Lệnh Xuất Dữ Liệu</span>
-                </h3>
-
-                <form onSubmit={handleCreateExport} className="space-y-4">
-                  <div>
-                    <label className="block text-xs font-semibold text-desc mb-1">Nền Tảng</label>
-                    <select
-                      value={exportPlatform}
-                      onChange={(e) => setExportPlatform(e.target.value)}
-                      className="w-full bg-[var(--bg-input)] border border-[var(--border-subtle)] rounded-xl p-3 text-xs text-title outline-none"
-                    >
-                      <option value="ALL">Tất cả nền tảng</option>
-                      <option value="SHOPEE">Shopee</option>
-                      <option value="TIKTOK">TikTok</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-desc mb-1">Trạng Thái</label>
-                    <select
-                      value={exportStatus}
-                      onChange={(e) => setExportStatus(e.target.value)}
-                      className="w-full bg-[var(--bg-input)] border border-[var(--border-subtle)] rounded-xl p-3 text-xs text-title outline-none"
-                    >
-                      <option value="AVAILABLE">AVAILABLE (Sẵn sàng bán)</option>
-                      <option value="ALL">Tất cả trạng thái</option>
-                      <option value="SOLD">SOLD (Đã bán)</option>
-                      <option value="USED">USED (Đã dùng)</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-desc mb-1">Định Dạng</label>
-                    <select
-                      value={exportFormat}
-                      onChange={(e) => setExportFormat(e.target.value)}
-                      className="w-full bg-[var(--bg-input)] border border-[var(--border-subtle)] rounded-xl p-3 text-xs text-title outline-none"
-                    >
-                      <option value="TXT">TXT (User|Pass|Mail|Cookie)</option>
-                      <option value="EXCEL">Excel (.xlsx)</option>
-                    </select>
-                  </div>
-
-                  <label className="flex items-center gap-2 text-xs text-desc cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={exportMarkUsed}
-                      onChange={(e) => setExportMarkUsed(e.target.checked)}
-                      className="rounded accent-purple-500"
-                    />
-                    <span>Tự động đánh dấu USED sau khi xuất</span>
-                  </label>
-
-                  <button
-                    type="submit"
-                    disabled={exportLoading}
-                    className="w-full py-3 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-bold text-xs shadow-lg transition-all flex items-center justify-center gap-2"
-                  >
-                    {exportLoading ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
-                    <span>Tạo Lệnh Xuất File</span>
-                  </button>
-                </form>
-              </div>
-
-              {/* Exports List */}
-              <div className="md:col-span-2 app-card rounded-2xl p-6 space-y-4 border border-[var(--border-subtle)]">
-                <div className="flex justify-between items-center">
-                  <h3 className="font-bold text-sm text-title">Lịch Sử Xuất Dữ Liệu</h3>
-                  <button onClick={fetchExports} className="text-xs text-desc hover:text-title flex items-center gap-1">
-                    <RefreshCw className="w-3 h-3" />
-                    <span>Làm mới</span>
-                  </button>
-                </div>
-
-                {exportsList.length === 0 ? (
-                  <div className="p-8 text-center text-desc text-xs">Chưa có lệnh xuất nào.</div>
-                ) : (
-                  <div className="divide-y divide-[var(--border-subtle)]">
-                    {exportsList.map((job: any) => (
-                      <div key={job.id} className="py-3 flex items-center justify-between">
-                        <div>
-                          <div className="font-bold text-xs text-title">
-                            {job.format} · {job.total_count || 0} tài khoản
-                          </div>
-                          <div className="text-[10px] text-desc mt-0.5">
-                            {new Date(job.created_at).toLocaleString('vi-VN')} · Trạng thái: {job.status}
-                          </div>
-                        </div>
-                        {job.status === 'COMPLETED' && (
-                          <a
-                            href={api.getDownloadUrl(job.id)}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="px-3 py-1.5 rounded-xl bg-blue-500/15 text-blue-400 font-bold text-xs flex items-center gap-1"
-                          >
-                            <Download className="w-3.5 h-3.5" />
-                            <span>Tải về</span>
-                          </a>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-
-          {/* TAB: FARM MATRIX */}
-          {activeTab === 'farm' && (
-            <FarmMatrixView
-              onPushToBrowser={(code) =>
-                showToast(`Đã đẩy cấu hình dàn máy ${code} sang Antidetect Browser thành công!`, 'success')
-              }
-            />
-          )}
-
           {/* TAB: SANITATION HUB */}
           {activeTab === 'sanitation' && (
             <AccountSanitationView 
@@ -1592,19 +1423,6 @@ export default function App() {
                   setAccountFilters(updatedFilters);
                   fetchAccounts(1, updatedFilters);
                 }
-                handleTabChange('accounts');
-              }}
-              showToast={showToast}
-            />
-          )}
-
-          {/* TAB: CRM & REVENUE DASHBOARD */}
-          {activeTab === 'crm' && (
-            <CrmDashboardView
-              onNavigateToAccounts={(soldTo) => {
-                const updatedFilters = { ...accountFilters, status: 'SOLD', search: soldTo };
-                setAccountFilters(updatedFilters);
-                fetchAccounts(1, updatedFilters);
                 handleTabChange('accounts');
               }}
               showToast={showToast}
@@ -1679,15 +1497,14 @@ export default function App() {
                         </div>
 
                         <div className="flex items-center gap-2 shrink-0">
-                          <a
-                            href={api.getBackupDownloadUrl(b.fileName)}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="px-2.5 py-1 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-800 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 text-xs font-semibold border border-slate-300 dark:border-slate-700 flex items-center gap-1 transition-all"
+                          <button
+                            type="button"
+                            onClick={() => api.downloadBackup(b.fileName).catch((e: any) => showToast(e.message, 'error'))}
+                            className="px-2.5 py-1 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-800 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 text-xs font-semibold border border-slate-300 dark:border-slate-700 flex items-center gap-1 transition-all cursor-pointer"
                           >
                             <Download className="w-3 h-3 text-teal-600 dark:text-teal-400" />
                             <span>Tải về</span>
-                          </a>
+                          </button>
                           <button
                             onClick={() => handleRestoreBackup(b.fileName)}
                             disabled={backupLoading}
@@ -1712,300 +1529,7 @@ export default function App() {
             </div>
           )}
 
-          {/* TAB 7: API KEYS GATEWAY */}
-          {activeTab === 'apikeys' && (
-            <div className="space-y-6">
-              {newlyCreatedKey && (
-                <div className="bg-amber-500/10 border border-amber-500/40 rounded-2xl p-6 space-y-4 shadow-xl">
-                  <div className="flex items-center gap-3">
-                    <Key className="w-8 h-8 text-amber-400" />
-                    <div>
-                      <h3 className="font-bold text-title text-base">Khóa API Mới Đã Tạo Thành Công!</h3>
-                      <p className="text-xs text-amber-300 mt-0.5">
-                        Hãy sao chép và lưu trữ khóa ngay bây giờ. Khóa sẽ không bao giờ hiển thị lại.
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="app-card-inner p-4 rounded-xl border border-amber-500/30 flex items-center justify-between font-mono text-xs text-amber-400">
-                    <span className="break-all">{newlyCreatedKey.full_key}</span>
-                    <button
-                      onClick={() => copyToClipboard(newlyCreatedKey.full_key, 'Service API Key')}
-                      className="ml-4 bg-amber-500 text-slate-950 font-bold px-3 py-1.5 rounded-lg flex items-center gap-1.5 shrink-0"
-                    >
-                      <Copy className="w-3.5 h-3.5" />
-                      <span>Sao chép</span>
-                    </button>
-                  </div>
-
-                  <button
-                    onClick={() => setNewlyCreatedKey(null)}
-                    className="text-xs text-desc hover:text-title underline"
-                  >
-                    Tôi đã sao chép an toàn, đóng thông báo này
-                  </button>
-                </div>
-              )}
-
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                {/* Create Form */}
-                <div className="app-card rounded-2xl p-6 space-y-4 border border-[var(--border-subtle)]">
-                  <h3 className="font-bold text-sm text-title flex items-center gap-2">
-                    <Key className="w-4 h-4 text-amber-400" />
-                    <span>Tạo Service Key Mới</span>
-                  </h3>
-
-                  <form onSubmit={handleCreateApiKey} className="space-y-4">
-                    <div>
-                      <label className="block text-xs font-semibold text-desc mb-1">Tên Tool / Ứng Dụng</label>
-                      <input
-                        type="text"
-                        value={newKeyName}
-                        onChange={(e) => setNewKeyName(e.target.value)}
-                        placeholder="VD: Shopee Checker Machine 1"
-                        required
-                        className="w-full bg-[var(--bg-input)] border border-[var(--border-subtle)] rounded-xl p-3 text-xs text-title outline-none"
-                      />
-                    </div>
-
-                    <div className="space-y-2 text-xs text-title">
-                      <label className="block text-xs font-semibold text-desc mb-1">Phân Quyền Scopes</label>
-                      <label className="flex items-center gap-2 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={newKeyScopes.includes('READ_ACCOUNTS')}
-                          onChange={(e) => {
-                            if (e.target.checked) setNewKeyScopes((p) => [...p, 'READ_ACCOUNTS']);
-                            else setNewKeyScopes((p) => p.filter((s) => s !== 'READ_ACCOUNTS'));
-                          }}
-                        />
-                        <span>READ_ACCOUNTS (Lấy danh sách nick)</span>
-                      </label>
-
-                      <label className="flex items-center gap-2 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={newKeyScopes.includes('WRITE_ACCOUNTS')}
-                          onChange={(e) => {
-                            if (e.target.checked) setNewKeyScopes((p) => [...p, 'WRITE_ACCOUNTS']);
-                            else setNewKeyScopes((p) => p.filter((s) => s !== 'WRITE_ACCOUNTS'));
-                          }}
-                        />
-                        <span>WRITE_ACCOUNTS (Cập nhật Cookie/Mật khẩu)</span>
-                      </label>
-
-                      <label className="flex items-center gap-2 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={newKeyScopes.includes('CONSUME_ACCOUNTS')}
-                          onChange={(e) => {
-                            if (e.target.checked) setNewKeyScopes((p) => [...p, 'CONSUME_ACCOUNTS']);
-                            else setNewKeyScopes((p) => p.filter((s) => s !== 'CONSUME_ACCOUNTS'));
-                          }}
-                        />
-                        <span>CONSUME_ACCOUNTS (Bán/Tiêu thụ tự động)</span>
-                      </label>
-                    </div>
-
-                    <button
-                      type="submit"
-                      disabled={apiKeyLoading}
-                      className="w-full py-3 rounded-xl bg-gradient-to-r from-amber-600 to-yellow-600 text-white font-bold text-xs shadow-lg transition-all flex items-center justify-center gap-2"
-                    >
-                      {apiKeyLoading ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Key className="w-4 h-4" />}
-                      <span>Tạo Khóa API Key</span>
-                    </button>
-                  </form>
-                </div>
-
-                {/* Keys List */}
-                <div className="md:col-span-2 space-y-6">
-                  <div className="app-card rounded-2xl p-6 space-y-4 border border-[var(--border-subtle)]">
-                    <h3 className="font-bold text-sm text-title">Danh Sách Khóa API Đang Hoạt Động</h3>
-                    {apiKeysList.length === 0 ? (
-                      <div className="p-8 text-center text-desc text-xs">Chưa có API Key nào.</div>
-                    ) : (
-                      <div className="divide-y divide-[var(--border-subtle)]">
-                        {apiKeysList.map((k: any) => (
-                          <div key={k.id} className="py-3 flex items-center justify-between">
-                            <div>
-                              <div className="flex items-center gap-2">
-                                <span className="font-bold text-title text-xs">{k.name}</span>
-                                <span className="text-[10px] px-2 py-0.5 rounded font-bold bg-emerald-500/15 text-emerald-400">
-                                  {k.status}
-                                </span>
-                              </div>
-                              <div className="text-[11px] text-desc font-mono mt-1">
-                                {k.key_prefix} · Scopes: {k.scopes?.join(', ')}
-                              </div>
-                            </div>
-                            {k.status === 'ACTIVE' && (
-                              <button
-                                onClick={() => handleRevokeApiKey(k.id)}
-                                className="text-xs text-rose-400 px-3 py-1 rounded bg-rose-500/10 hover:bg-rose-500/20 font-semibold"
-                              >
-                                Thu hồi
-                              </button>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Integration Snippet */}
-                  <div className="app-card rounded-2xl p-6 space-y-3 font-mono text-xs border border-[var(--border-subtle)]">
-                    <div className="flex items-center gap-2 text-purple-400 font-bold font-sans">
-                      <Code2 className="w-4 h-4" />
-                      <span>Mẫu Gọi API Cho Python / Node.js</span>
-                    </div>
-                    <div className="app-card-inner p-4 rounded-xl text-title overflow-x-auto">
-                      <pre>{`# Python Example: Lấy 10 tài khoản AVAILABLE từ ARMS DWH
-import requests
-
-url = "http://localhost:4000/api/accounts?status=AVAILABLE&limit=10"
-headers = { "x-arms-service-key": "arms_live_xxxxxxxxxxxxxxxx" }
-response = requests.get(url, headers=headers)
-print(response.json())`}</pre>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* TAB 8: TEAMS MANAGEMENT */}
-          {activeTab === 'teams' && (userRole === 'OWNER' || userRole === 'MANAGER') && (
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-              {/* Create User Form */}
-              <div className="app-card rounded-2xl p-6 space-y-4 border border-[var(--border-subtle)]">
-                <h3 className="font-bold text-sm text-title flex items-center gap-2">
-                  <UserPlus className="w-4 h-4 text-purple-400" />
-                  <span>Thêm Nhân Viên Mới</span>
-                </h3>
-
-                <form onSubmit={handleCreateMember} className="space-y-4">
-                  <div>
-                    <label className="block text-xs font-semibold text-desc mb-1">Tên Đăng Nhập</label>
-                    <input
-                      type="text"
-                      value={newMemberUsername}
-                      onChange={(e) => setNewMemberUsername(e.target.value)}
-                      placeholder="VD: nv_hanoi_02"
-                      required
-                      className="w-full bg-[var(--bg-input)] border border-[var(--border-subtle)] rounded-xl p-3 text-xs text-title outline-none"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-desc mb-1">Mật Khẩu</label>
-                    <input
-                      type="password"
-                      value={newMemberPassword}
-                      onChange={(e) => setNewMemberPassword(e.target.value)}
-                      placeholder="••••••••"
-                      required
-                      className="w-full bg-[var(--bg-input)] border border-[var(--border-subtle)] rounded-xl p-3 text-xs text-title outline-none"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-desc mb-1">Tên Hiển Thị</label>
-                    <input
-                      type="text"
-                      value={newMemberDisplayName}
-                      onChange={(e) => setNewMemberDisplayName(e.target.value)}
-                      placeholder="VD: Nguyễn Văn A"
-                      className="w-full bg-[var(--bg-input)] border border-[var(--border-subtle)] rounded-xl p-3 text-xs text-title outline-none"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-desc mb-1">Đội Nhóm</label>
-                    <select
-                      value={newMemberTeam}
-                      onChange={(e) => setNewMemberTeam(e.target.value)}
-                      className="w-full bg-[var(--bg-input)] border border-[var(--border-subtle)] rounded-xl p-3 text-xs text-title outline-none"
-                    >
-                      <option value="TEAM_HA_NOI">Team Hà Nội</option>
-                      <option value="TEAM_TIKTOK_US">Team TikTok US</option>
-                      <option value="TEAM_SAI_GON">Team Sài Gòn</option>
-                      <option value="TEAM_SHOPEE_AFFILIATE">Team Shopee Affiliate</option>
-                      <option value="KHO_TONG">Kho Tổng</option>
-                      <option value="ALL">Toàn Quyền (Tất cả)</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-desc mb-1">Vai Trò</label>
-                    <select
-                      value={newMemberRole}
-                      onChange={(e) => setNewMemberRole(e.target.value as any)}
-                      className="w-full bg-[var(--bg-input)] border border-[var(--border-subtle)] rounded-xl p-3 text-xs text-title outline-none"
-                    >
-                      <option value="MEMBER">MEMBER (Quản lý nhóm mình)</option>
-                      <option value="MANAGER">MANAGER (Giám sát nhóm)</option>
-                      <option value="VIEWER">VIEWER (Chỉ xem, ẩn pass)</option>
-                    </select>
-                  </div>
-
-                  <button
-                    type="submit"
-                    disabled={memberLoading}
-                    className="w-full py-3 rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 text-white font-bold text-xs shadow-lg transition-all flex items-center justify-center gap-2"
-                  >
-                    {memberLoading ? <RefreshCw className="w-4 h-4 animate-spin" /> : <UserPlus className="w-4 h-4" />}
-                    <span>Tạo Tài Khoản</span>
-                  </button>
-                </form>
-              </div>
-
-              {/* Members List */}
-              <div className="md:col-span-2 app-card rounded-2xl p-6 space-y-4 border border-[var(--border-subtle)]">
-                <div className="flex justify-between items-center">
-                  <h3 className="font-bold text-sm text-title">Danh Sách Nhân Viên ({usersList.length})</h3>
-                  <button onClick={fetchTeamsAndUsers} className="text-xs text-desc hover:text-title flex items-center gap-1">
-                    <RefreshCw className="w-3 h-3" />
-                    <span>Làm mới</span>
-                  </button>
-                </div>
-
-                {usersList.length === 0 ? (
-                  <div className="p-8 text-center text-desc text-xs">Chưa có nhân viên động trong DB.</div>
-                ) : (
-                  <div className="divide-y divide-[var(--border-subtle)] max-h-96 overflow-y-auto">
-                    {usersList.map((u: any) => (
-                      <div key={u.id} className="py-3 flex items-center justify-between">
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <span className="font-bold text-title text-xs">{u.display_name || u.username}</span>
-                            <span className="text-[10px] text-desc font-mono">(@{u.username})</span>
-                            <span className="text-[10px] bg-purple-500/20 text-purple-300 font-bold px-2 py-0.5 rounded">
-                              {u.role}
-                            </span>
-                          </div>
-                          <div className="text-[11px] text-desc mt-1">
-                            Thuộc nhóm: <strong className="text-purple-400">{u.team || 'ALL'}</strong>
-                          </div>
-                        </div>
-                        <button
-                          onClick={() => handleDeleteMember(u.id, u.username)}
-                          className="text-xs text-rose-400 font-semibold px-2.5 py-1 rounded bg-rose-500/10 hover:bg-rose-500/20"
-                        >
-                          Xóa
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-
-          {/* TAB 9: SYSTEM AUDIT LOGS VIEW */}
-          {activeTab === 'systemlogs' && (
-            <SystemLogsView />
-          )}
+          {/* End of 7 Core Modules */}
         </main>
       </div>
     </div>

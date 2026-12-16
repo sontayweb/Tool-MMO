@@ -152,6 +152,21 @@ export const DriveIngressHub: React.FC<DriveIngressHubProps> = ({
     }
   };
 
+  const handleConnectOAuth = async () => {
+    try {
+      const res = await api.getGoogleDriveAuthUrl();
+      const authUrl = res?.auth_url || res?.url;
+      if (authUrl) {
+        window.open(authUrl, '_blank', 'noopener,noreferrer');
+        showToast('Đã mở trang cấp quyền Google OAuth2 trong tab mới!', 'info');
+      } else {
+        showToast('Không nhận được URL cấp quyền từ máy chủ OAuth.', 'error');
+      }
+    } catch (err: any) {
+      showToast(err.message || 'Không thể lấy URL kết nối Google OAuth', 'error');
+    }
+  };
+
   const isConnected = !!(tiktokStatus?.connected || driveStatus?.connected);
   const ttProgress = tiktokStatus?.progress || {};
   const driveProgress = driveStatus?.progress || {};
@@ -208,6 +223,16 @@ export const DriveIngressHub: React.FC<DriveIngressHubProps> = ({
             <span className="text-slate-500 dark:text-slate-400">OAuth:</span>
             <span className="font-bold text-slate-900 dark:text-slate-100">{isConnected ? 'Sẵn Sàng' : 'Chưa Kết Nối'}</span>
           </div>
+
+          {!isConnected && (
+            <button
+              onClick={handleConnectOAuth}
+              className="px-2.5 py-1 rounded-md bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-[11px] flex items-center gap-1 transition-all"
+            >
+              <ExternalLink className="w-3 h-3" />
+              <span>Kết Nối OAuth</span>
+            </button>
+          )}
 
           <div className="px-2.5 py-1 rounded-md bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 flex items-center gap-1.5 text-[11px]">
             <Clock className="w-3 h-3 text-indigo-500 dark:text-indigo-400" />

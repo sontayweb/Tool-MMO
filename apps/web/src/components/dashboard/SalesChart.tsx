@@ -16,16 +16,8 @@ export const SalesChart: React.FC<SalesChartProps> = ({ data }) => {
   const [period, setPeriod] = useState<'7d' | '30d' | '90d'>('30d');
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
 
-  const fallbackData = [
-    { date: '01/08', available: 52000, sold: 1200, imported: 3500 },
-    { date: '05/08', available: 53500, sold: 1800, imported: 4200 },
-    { date: '10/08', available: 54800, sold: 2400, imported: 5100 },
-    { date: '15/08', available: 56200, sold: 3100, imported: 4800 },
-    { date: '20/08', available: 57500, sold: 3700, imported: 6200 },
-    { date: '25/08', available: 58100, sold: 4100, imported: 7500 },
-  ];
-
-  const chartData = (data && Array.isArray(data) && data.length > 0) ? data : fallbackData;
+  const hasRealData = Boolean(data && Array.isArray(data) && data.length > 0);
+  const chartData = hasRealData ? data! : [];
 
   // Compute SVG viewBox dimensions
   const width = 600;
@@ -99,7 +91,16 @@ export const SalesChart: React.FC<SalesChartProps> = ({ data }) => {
         </div>
       </div>
 
-      {/* SVG Chart Area */}
+      {/* SVG Chart Area or Honest Empty State */}
+      {!hasRealData ? (
+        <div className="w-full h-56 flex flex-col items-center justify-center rounded-xl border border-dashed border-[var(--border-subtle)] bg-white/[0.02] text-center p-6 space-y-2">
+          <Calendar className="w-7 h-7 text-slate-400" />
+          <div className="text-xs font-bold text-title">Chưa có chuỗi dữ liệu lịch sử biến động theo ngày</div>
+          <p className="text-[11px] text-desc max-w-md">
+            Biểu đồ chỉ hiển thị số liệu thật khi hệ thống ghi nhận chuỗi giao dịch bán / nhập kho theo ngày trong MongoDB (không hiển thị dữ liệu giả định).
+          </p>
+        </div>
+      ) : (
       <div className="relative w-full h-56 flex items-center justify-center">
         <svg
           viewBox={`0 0 ${width} ${height}`}
@@ -216,6 +217,7 @@ export const SalesChart: React.FC<SalesChartProps> = ({ data }) => {
           </div>
         )}
       </div>
+      )}
 
       {/* Footer Summary Legend */}
       <div className="flex flex-wrap items-center justify-between gap-4 pt-3 border-t border-[var(--border-subtle)] text-xs text-desc">
@@ -231,7 +233,7 @@ export const SalesChart: React.FC<SalesChartProps> = ({ data }) => {
         </div>
         <div className="flex items-center gap-1 text-purple-500 dark:text-purple-400 font-semibold font-mono">
           <Sparkles className="w-3 h-3" />
-          <span>Tốc độ quay vòng kho: +14.2%/tháng</span>
+          <span>{hasRealData ? `Chuỗi dữ liệu thật (${chartData.length} mốc · ${period.toUpperCase()})` : 'Dữ liệu thực tế từ MongoDB'}</span>
         </div>
       </div>
     </div>

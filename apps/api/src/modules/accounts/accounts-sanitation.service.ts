@@ -86,10 +86,15 @@ export class AccountsSanitationService {
       throw new Error(`Category ${category} not supported for bulk action`);
     }
 
+    // Bảo vệ tuyệt đối tài khoản SOLD / USED trên mọi thao tác xóa/cô lập hàng loạt (Rule 14)
+    const destructiveGuardFilter = category === 'trash'
+      ? filter
+      : { $and: [filter, { status: { $nin: ['SOLD', 'USED'] } }] };
+
     let resultCount = 0;
     if (action === 'DELETE') {
-      // Soft delete to TRASH
-      const result = await this.accountModel.updateMany(filter, {
+      // Soft delete to TRASH (chỉ áp dụng với tài khoản chưa SOLD/USED)
+      const result = await this.accountModel.updateMany(destructiveGuardFilter, {
         $set: { status: 'TRASH', deleted_at: new Date(), deleted_by: actor.username }
       });
       resultCount = result.modifiedCount;
@@ -101,10 +106,10 @@ export class AccountsSanitationService {
       });
       resultCount = result.modifiedCount;
     } else if (action === 'HARD_DELETE') {
-      const result = await this.accountModel.deleteMany(filter);
+      const result = await this.accountModel.deleteMany(destructiveGuardFilter);
       resultCount = result.deletedCount;
     } else if (action === 'BLACKLIST') {
-      const result = await this.accountModel.updateMany(filter, { $set: { status: 'BLACKLISTED' } });
+      const result = await this.accountModel.updateMany(destructiveGuardFilter, { $set: { status: 'BLACKLISTED' } });
       resultCount = result.modifiedCount;
     } else if (action === 'AUTO_FIX') {
       const fixResult = await this.autoFixByFilter(filter, actor);
@@ -144,9 +149,13 @@ export class AccountsSanitationService {
     for await (const acc of cursor) {
       totalProcessed++;
       let parsed: any = null;
-      // Kế thừa platform từ bản ghi DB làm default_platform — TỐI THƯỢNG
-      // Tránh parser tự đoán sai khi re-parse lại raw data
-      const platformCtx = { default_platform: (acc as any).platform || 'SHOPEE' };
+      // Kế thừa platform từ bản ghi DB làm default_platform — TỐI THƯỢNG (Rule 13),
+      // đồng thời truyền source_file & source_tab đầy đủ để parser có đủ ngữ cảnh
+      const platformCtx = {
+        default_platform: (acc as any).platform || 'SHOPEE',
+        source_file: acc.metadata?.source_file,
+        source_tab: acc.metadata?.source_sheet
+      };
       if (acc.raw?.values && Array.isArray(acc.raw.values) && acc.raw.values.length > 0) {
         parsed = AccountParser.parseRow(acc.raw.values, 0, platformCtx);
       } else if (acc.raw?.raw_text) {
@@ -162,12 +171,13 @@ export class AccountsSanitationService {
         const isExcelJunk = /^\d{1,5}$/.test(acc.username) || ['#VALUE!', '#REF!', '-', '--', 'zz'].includes(acc.username);
         const junkTag = isExcelJunk ? 'unfixable_excel_empty_row' : 'unfixable_invalid_username';
         const cleanJunkUser = isExcelJunk ? `junk_${acc.username}_${acc._id.toString().slice(-4)}` : acc.username;
+        const safeStatus = (acc.status === 'SOLD' || acc.status === 'USED') ? acc.status : 'BLACKLISTED';
 
         await this.accountModel.updateOne(
           { _id: acc._id },
           {
             $set: {
-              status: 'BLACKLISTED',
+              status: safeStatus,
               username: cleanJunkUser,
               username_normalized: cleanJunkUser.toLowerCase()
             },
@@ -191,10 +201,11 @@ export class AccountsSanitationService {
       // 2. Chuẩn hóa lại username
       const newNormalized = UsernameNormalizer.normalize(parsed.username);
       if (!newNormalized) {
+        const safeStatus = (acc.status === 'SOLD' || acc.status === 'USED') ? acc.status : 'BLACKLISTED';
         await this.accountModel.updateOne(
           { _id: acc._id },
           {
-            $set: { status: 'BLACKLISTED' },
+            $set: { status: safeStatus },
             $addToSet: { tags: 'unfixable_invalid_username' }
           }
         );
@@ -286,12 +297,13 @@ export class AccountsSanitationService {
         const dupUsername = isInvalidOldUser || /^\d+$/.test(acc.username) || /^M\.C/i.test(acc.username)
           ? `dup_${newNormalized}_${acc._id.toString().slice(-4)}`
           : acc.username;
+        const safeDupStatus = (acc.status === 'SOLD' || acc.status === 'USED') ? acc.status : 'BLACKLISTED';
 
         await this.accountModel.updateOne(
           { _id: acc._id },
           {
             $set: {
-              status: 'BLACKLISTED',
+              status: safeDupStatus,
               username: dupUsername,
               username_normalized: dupUsername.toLowerCase()
             },
@@ -318,7 +330,10 @@ export class AccountsSanitationService {
         const finalEmail = validParsedEmail || validExistingEmail;
 
         const hasCoreCreds = hasPassword || hasCookie || hasToken;
-        const targetStatus = hasCoreCreds ? 'AVAILABLE' : 'BLACKLISTED';
+        // Bảo vệ tuyệt đối tài khoản đã bán (SOLD) hoặc đã dùng (USED) khỏi Resurrection Bug
+        const targetStatus = (acc.status === 'SOLD' || acc.status === 'USED')
+          ? acc.status
+          : (hasCoreCreds ? 'AVAILABLE' : 'BLACKLISTED');
 
         const updateData: any = {
           $set: {
@@ -353,15 +368,26 @@ export class AccountsSanitationService {
           updateData.$unset = { email: 1 };
         }
         if (parsed.email_password) updateData.$set.email_password_enc = this.cryptoService.encrypt(parsed.email_password);
+        if (parsed.recovery_email) updateData.$set.recovery_email = parsed.recovery_email;
         if (parsed.phone) updateData.$set.phone = parsed.phone;
         if (parsed.machine_id) updateData.$set.machine_id = parsed.machine_id;
-        if (parsed.custom_metadata) updateData.$set.custom_metadata = parsed.custom_metadata;
+        if (parsed.custom_metadata && typeof parsed.custom_metadata === 'object') {
+          for (const [k, v] of Object.entries(parsed.custom_metadata)) {
+            if (v !== undefined && v !== null && k !== 'mail_oauth2' && k !== 'check_response') {
+              updateData.$set[`custom_metadata.${k}`] = v;
+            }
+          }
+        }
 
-        await this.accountModel.updateOne({ _id: acc._id }, updateData);
-        if (hasCoreCreds) {
-          fixedCount++;
-        } else {
-          failedParseCount++;
+        try {
+          await this.accountModel.updateOne({ _id: acc._id }, updateData);
+          if (hasCoreCreds) {
+            fixedCount++;
+          } else {
+            failedParseCount++;
+          }
+        } catch {
+          failedDuplicateCount++;
         }
       }
     }
@@ -389,8 +415,10 @@ export class AccountsSanitationService {
   /**
    * Legacy wrapper for autoFixCorrupted by usernames
    */
-  async autoFixCorrupted(usernames: string[], actor: { username: string; role: string }) {
+  async autoFixCorrupted(usernames: string[], actor: { username: string; role: string }, platform?: string) {
     if (!usernames || usernames.length === 0) return { fixed: 0, failed_duplicate: 0, failed_parse: 0, total: 0 };
-    return this.autoFixByFilter({ username: { $in: usernames } }, actor);
+    const filter: any = { username: { $in: usernames } };
+    if (platform && platform !== 'ALL') filter.platform = platform.toUpperCase();
+    return this.autoFixByFilter(filter, actor);
   }
 }

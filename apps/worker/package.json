@@ -1,8 +1,8 @@
 {
-  "name": "worker",
-  "version": "0.0.1",
-  "description": "",
-  "author": "",
+  "name": "@arms/worker",
+  "version": "2.0.0",
+  "description": "ARMS Enterprise Background Ingestion, Sanitation & Export Worker",
+  "author": "ARMS Enterprise",
   "private": true,
   "license": "UNLICENSED",
   "scripts": {

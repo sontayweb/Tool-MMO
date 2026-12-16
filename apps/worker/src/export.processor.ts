@@ -2,7 +2,7 @@ import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { Job } from 'bullmq';
-import { IAccount, IExportJob, CryptoService } from '@arms/shared';
+import { IAccount, IExportJob, CryptoService, PlatformRules } from '@arms/shared';
 import * as ExcelJS from 'exceljs';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -29,22 +29,53 @@ export class ExportProcessor extends WorkerHost {
     exportJob.status = 'RUNNING';
     await exportJob.save();
 
-    // Create exports directory
-    const exportDir = path.join(process.cwd(), 'exports');
+    // Create exports directory (cho phép override bằng EXPORT_DIR trong môi trường test cô lập)
+    const exportDir = process.env.EXPORT_DIR || path.join(process.cwd(), 'exports');
     if (!fs.existsSync(exportDir)) {
       fs.mkdirSync(exportDir, { recursive: true });
     }
 
     try {
-      // Build mongo filter
+      // Build mongo filter (đồng bộ đầy đủ với AccountsService & AccountsExportService)
       const mongoFilter: any = {};
-      if (filter.status) mongoFilter.status = filter.status;
+      if (filter.platform && filter.platform !== 'ALL') mongoFilter.platform = filter.platform;
+      if (filter.machine_id) mongoFilter.machine_id = filter.machine_id;
+      if (filter.team && filter.team !== 'ALL') mongoFilter['metadata.team'] = filter.team;
+      if (filter.status && filter.status !== 'ALL') {
+        mongoFilter.status = filter.status;
+      } else {
+        mongoFilter.status = { $ne: 'TRASH' };
+      }
+      if (filter.health_status && filter.health_status !== 'ALL') {
+        mongoFilter.health_status = filter.health_status;
+      } else if (filter.only_live === true || filter.only_live === 'true') {
+        mongoFilter.health_status = 'LIVE';
+      }
+      if (filter.data_layer && filter.data_layer !== 'ALL') {
+        mongoFilter.data_layer = filter.data_layer;
+      }
       if (filter.source_file) mongoFilter['metadata.source_file'] = filter.source_file;
       if (filter.source_sheet) mongoFilter['metadata.source_sheet'] = filter.source_sheet;
       if (filter.managed_by) mongoFilter['metadata.managed_by'] = filter.managed_by;
       if (filter.batch_id) mongoFilter['metadata.batch_id'] = filter.batch_id;
       if (filter.search) {
-        mongoFilter.username = { $regex: filter.search, $options: 'i' };
+        const escaped = String(filter.search).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        mongoFilter.username = { $regex: escaped, $options: 'i' };
+      }
+      if (filter.tags) {
+        const tagList = Array.isArray(filter.tags)
+          ? filter.tags
+          : String(filter.tags).split(',').map((t: string) => t.trim()).filter(Boolean);
+        if (tagList.length > 0) mongoFilter.tags = { $all: tagList };
+      }
+      if (filter.data_quality === 'full_info') {
+        mongoFilter.$and = [...(mongoFilter.$and || []), PlatformRules.getFullInfoMongoFilter(filter.platform)];
+      } else if (filter.data_quality === 'has_cookie') {
+        mongoFilter.$and = [...(mongoFilter.$and || []), { $or: [{ 'quality.has_cookie': true }, { cookie_enc: { $nin: [null, ''] } }] }];
+      } else if (filter.data_quality === 'has_token') {
+        mongoFilter.$and = [...(mongoFilter.$and || []), { $or: [{ 'quality.has_token': true }, { token_enc: { $nin: [null, ''] } }, { session_token: { $nin: [null, ''] } }] }];
+      } else if (filter.data_quality === 'has_email') {
+        mongoFilter.email = { $nin: [null, ''] };
       }
 
       // Fetch accounts matching filter
@@ -59,24 +90,34 @@ export class ExportProcessor extends WorkerHost {
         return { totalRows: 0 };
       }
 
+      const safeDecrypt = (enc?: string) => {
+        if (!enc) return '';
+        try {
+          return this.cryptoService.decrypt(enc);
+        } catch {
+          return '';
+        }
+      };
+
+      const normalizedFormat = String(format || 'txt_all').toLowerCase();
       let filePath = '';
       let fileExt = '';
 
-      if (format.startsWith('txt')) {
+      if (normalizedFormat.startsWith('txt')) {
         fileExt = '.txt';
         filePath = path.join(exportDir, `export-${jobId}${fileExt}`);
         const writeStream = fs.createWriteStream(filePath);
 
         for (const acc of accounts) {
           const u = acc.username;
-          const p = acc.password_enc ? this.cryptoService.decrypt(acc.password_enc) : '';
-          const c = acc.cookie_enc ? this.cryptoService.decrypt(acc.cookie_enc) : '';
-          const t = acc.token_enc ? this.cryptoService.decrypt(acc.token_enc) : '';
+          const p = safeDecrypt(acc.password_enc);
+          const c = safeDecrypt(acc.cookie_enc);
+          const t = safeDecrypt(acc.token_enc);
           const e = acc.email || '';
-          const ep = acc.email_password_enc ? this.cryptoService.decrypt(acc.email_password_enc) : '';
+          const ep = safeDecrypt(acc.email_password_enc);
 
           let line = '';
-          if (format === 'txt_user_pass') {
+          if (normalizedFormat === 'txt_user_pass') {
             line = `${u}|${p}`;
           } else {
             // txt_all
@@ -112,22 +153,22 @@ export class ExportProcessor extends WorkerHost {
             const normalizedCol = colName.toLowerCase().replace(/\s/g, '');
             if (normalizedCol.includes('username') || normalizedCol === 'user') {
               rowData.push(acc.username);
-            } else if (normalizedCol.includes('password') || normalizedCol === 'pass') {
-              rowData.push(acc.password_enc ? this.cryptoService.decrypt(acc.password_enc) : '');
-            } else if (normalizedCol.includes('cookie')) {
-              rowData.push(acc.cookie_enc ? this.cryptoService.decrypt(acc.cookie_enc) : '');
-            } else if (normalizedCol.includes('token')) {
-              rowData.push(acc.token_enc ? this.cryptoService.decrypt(acc.token_enc) : '');
             } else if (normalizedCol.includes('emailpassword') || normalizedCol === 'passmail') {
-              rowData.push(acc.email_password_enc ? this.cryptoService.decrypt(acc.email_password_enc) : '');
+              rowData.push(safeDecrypt(acc.email_password_enc));
+            } else if (normalizedCol.includes('password') || normalizedCol === 'pass') {
+              rowData.push(safeDecrypt(acc.password_enc));
+            } else if (normalizedCol.includes('cookie')) {
+              rowData.push(safeDecrypt(acc.cookie_enc));
+            } else if (normalizedCol.includes('token')) {
+              rowData.push(safeDecrypt(acc.token_enc));
             } else if (normalizedCol.includes('email') || normalizedCol === 'mail') {
               rowData.push(acc.email || '');
             } else if (normalizedCol === 'status') {
               rowData.push(acc.status);
             } else if (normalizedCol.includes('sourcefile')) {
-              rowData.push(acc.metadata.source_file || '');
+              rowData.push(acc.metadata?.source_file || '');
             } else if (normalizedCol.includes('sourcesheet')) {
-              rowData.push(acc.metadata.source_sheet || '');
+              rowData.push(acc.metadata?.source_sheet || '');
             } else {
               rowData.push('');
             }
@@ -176,8 +217,13 @@ export class ExportProcessor extends WorkerHost {
         };
       }
 
+      // Bảo vệ tuyệt đối tài khoản SOLD không bao giờ bị hạ trạng thái ngược về USED
+      const consumptionFilter: any = shouldMarkUsed
+        ? { _id: { $in: accountIds }, status: { $nin: ['SOLD', 'TRASH'] } }
+        : { _id: { $in: accountIds } };
+
       await this.accountModel.updateMany(
-        { _id: { $in: accountIds } },
+        consumptionFilter,
         updateDoc
       );
 

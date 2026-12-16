@@ -1,5 +1,6 @@
 import json
 import secrets
+import threading
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 from checker_engine.config import HEADER_POOL_PATH
@@ -16,6 +17,7 @@ class HeaderPoolManager:
         self.pool_path = Path(pool_path)
         self.headers_list: List[Dict] = []
         self._current_idx = 0
+        self._lock = threading.Lock()
         self.load_pool()
 
     def load_pool(self) -> int:
@@ -25,18 +27,28 @@ class HeaderPoolManager:
             return 0
 
         try:
-            with open(self.pool_path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-                if isinstance(data, list):
-                    self.headers_list = data
-                else:
-                    self.headers_list = [data]
-            logger.info(f"[HeaderPool] Đã nạp thành công {len(self.headers_list)} bộ header.")
+            with self._lock:
+                with open(self.pool_path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                    raw_list = data if isinstance(data, list) else [data]
+                    # Chỉ nạp các bộ header có token bảo mật hợp lệ
+                    valid_list = [
+                        h for h in raw_list
+                        if isinstance(h, dict) and (h.get("x_sap_sec") or h.get("af_ac_enc_sz_token"))
+                    ]
+                    self.headers_list = valid_list if valid_list else raw_list
+                    self._current_idx = 0
+            logger.info(f"[HeaderPool] Đã nạp thành công {len(self.headers_list)} bộ header hợp lệ.")
             return len(self.headers_list)
         except Exception as e:
             logger.error(f"[HeaderPool] Lỗi khi nạp file pool: {e}")
             self.headers_list = []
             return 0
+
+    def get_best_header(self) -> Dict:
+        """Lấy bộ header mới nhất (index 0) một cách thread-safe."""
+        with self._lock:
+            return dict(self.headers_list[0]) if self.headers_list else {}
 
     def get_next(self) -> Tuple[Dict, Dict, int]:
         """

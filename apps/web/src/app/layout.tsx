@@ -8,8 +8,8 @@ const inter = Inter({
 });
 
 export const metadata: Metadata = {
-  title: "ARMS - Account Resource Management System",
-  description: "Hệ thống Quản lý Tài nguyên Tài khoản MMO & Smart Scan chuyên nghiệp",
+  title: "ARMS Enterprise — Account Resource & Live-Check DWH",
+  description: "Hệ thống Kho Dữ liệu & Kiểm định Tài nguyên Tài khoản Đa nền tảng (Shopee, TikTok, Facebook, Mail)",
 };
 
 export default function RootLayout({

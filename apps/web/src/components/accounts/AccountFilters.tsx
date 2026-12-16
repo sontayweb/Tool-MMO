@@ -43,7 +43,7 @@ export const AccountFilters: React.FC<AccountFiltersProps> = ({
   const handleChange = (key: keyof AccountFiltersState, value: any) => {
     const nextFilters = { ...filters, [key]: value };
     setFilters(nextFilters);
-    if (key === 'data_quality' || key === 'status' || key === 'limit') {
+    if (key === 'data_quality' || key === 'status' || key === 'limit' || key === 'date_from' || key === 'date_to') {
       onApplyFilters(nextFilters);
     }
   };
@@ -73,8 +73,8 @@ export const AccountFilters: React.FC<AccountFiltersProps> = ({
             type="button"
             onClick={() => handleSelectSubsystem('ALL')}
             className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shrink-0 ${filters.platform === 'ALL' || !filters.platform
-                ? 'bg-purple-600 text-white shadow-md shadow-purple-600/30'
-                : 'bg-[var(--bg-input)] text-desc hover:text-title hover:bg-white/5 border border-[var(--border-subtle)]'
+              ? 'bg-purple-600 text-white shadow-md shadow-purple-600/30'
+              : 'bg-[var(--bg-input)] text-desc hover:text-title hover:bg-white/5 border border-[var(--border-subtle)]'
               }`}
           >
             <Layers className="w-3.5 h-3.5" />
@@ -85,8 +85,8 @@ export const AccountFilters: React.FC<AccountFiltersProps> = ({
             type="button"
             onClick={() => handleSelectSubsystem('TIKTOK')}
             className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shrink-0 ${filters.platform === 'TIKTOK'
-                ? 'bg-gradient-to-r from-cyan-500 to-pink-500 text-slate-950 shadow-md shadow-pink-500/25 font-extrabold'
-                : 'bg-[var(--bg-input)] text-desc hover:text-cyan-400 hover:bg-cyan-500/5 border border-[var(--border-subtle)]'
+              ? 'bg-gradient-to-r from-cyan-500 to-pink-500 text-slate-950 shadow-md shadow-pink-500/25 font-extrabold'
+              : 'bg-[var(--bg-input)] text-desc hover:text-cyan-400 hover:bg-cyan-500/5 border border-[var(--border-subtle)]'
               }`}
           >
             <Music2 className="w-3.5 h-3.5 text-pink-400" />
@@ -97,8 +97,8 @@ export const AccountFilters: React.FC<AccountFiltersProps> = ({
             type="button"
             onClick={() => handleSelectSubsystem('SHOPEE')}
             className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shrink-0 ${filters.platform === 'SHOPEE'
-                ? 'bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 shadow-md shadow-orange-500/25 font-extrabold'
-                : 'bg-[var(--bg-input)] text-desc hover:text-orange-400 hover:bg-orange-500/5 border border-[var(--border-subtle)]'
+              ? 'bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 shadow-md shadow-orange-500/25 font-extrabold'
+              : 'bg-[var(--bg-input)] text-desc hover:text-orange-400 hover:bg-orange-500/5 border border-[var(--border-subtle)]'
               }`}
           >
             <ShoppingBag className="w-3.5 h-3.5 text-orange-400" />
@@ -109,8 +109,8 @@ export const AccountFilters: React.FC<AccountFiltersProps> = ({
             type="button"
             onClick={() => handleSelectSubsystem('FACEBOOK')}
             className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shrink-0 ${filters.platform === 'FACEBOOK'
-                ? 'bg-blue-600 text-white shadow-md shadow-blue-600/30 font-extrabold'
-                : 'bg-[var(--bg-input)] text-desc hover:text-blue-400 hover:bg-blue-500/5 border border-[var(--border-subtle)]'
+              ? 'bg-blue-600 text-white shadow-md shadow-blue-600/30 font-extrabold'
+              : 'bg-[var(--bg-input)] text-desc hover:text-blue-400 hover:bg-blue-500/5 border border-[var(--border-subtle)]'
               }`}
           >
             <Globe className="w-3.5 h-3.5 text-blue-400" />
@@ -121,8 +121,8 @@ export const AccountFilters: React.FC<AccountFiltersProps> = ({
             type="button"
             onClick={() => handleSelectSubsystem('MAIL')}
             className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shrink-0 ${filters.platform === 'MAIL'
-                ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/30 font-extrabold'
-                : 'bg-[var(--bg-input)] text-desc hover:text-indigo-400 hover:bg-indigo-500/5 border border-[var(--border-subtle)]'
+              ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/30 font-extrabold'
+              : 'bg-[var(--bg-input)] text-desc hover:text-indigo-400 hover:bg-indigo-500/5 border border-[var(--border-subtle)]'
               }`}
           >
             <Mail className="w-3.5 h-3.5 text-indigo-400" />
@@ -319,8 +319,8 @@ export const AccountFilters: React.FC<AccountFiltersProps> = ({
               onApplyFilters(updated);
             }}
             className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all border ${filters.status === 'AVAILABLE' && !filters.data_quality
-                ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40 font-bold'
-                : 'bg-white/[0.02] text-desc hover:text-title border-[var(--border-subtle)]'
+              ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40 font-bold'
+              : 'bg-white/[0.02] text-desc hover:text-title border-[var(--border-subtle)]'
               }`}
           >
             🟢 Sẵn Sàng (AVAILABLE)
@@ -334,8 +334,8 @@ export const AccountFilters: React.FC<AccountFiltersProps> = ({
               onApplyFilters(updated);
             }}
             className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all border ${filters.data_quality === 'full_info'
-                ? 'bg-purple-500/20 text-purple-400 border-purple-500/40 font-bold'
-                : 'bg-white/[0.02] text-desc hover:text-title border-[var(--border-subtle)]'
+              ? 'bg-purple-500/20 text-purple-400 border-purple-500/40 font-bold'
+              : 'bg-white/[0.02] text-desc hover:text-title border-[var(--border-subtle)]'
               }`}
           >
             ✨ Full Info (Pass + Cookie)
@@ -349,8 +349,8 @@ export const AccountFilters: React.FC<AccountFiltersProps> = ({
               onApplyFilters(updated);
             }}
             className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all border ${filters.data_quality === 'has_cookie'
-                ? 'bg-cyan-500/20 text-cyan-400 border-cyan-500/40 font-bold'
-                : 'bg-white/[0.02] text-desc hover:text-title border-[var(--border-subtle)]'
+              ? 'bg-cyan-500/20 text-cyan-400 border-cyan-500/40 font-bold'
+              : 'bg-white/[0.02] text-desc hover:text-title border-[var(--border-subtle)]'
               }`}
           >
             🍪 Có Cookie
@@ -364,8 +364,8 @@ export const AccountFilters: React.FC<AccountFiltersProps> = ({
               onApplyFilters(updated);
             }}
             className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all border ${filters.data_quality === 'has_token'
-                ? 'bg-indigo-500/20 text-indigo-400 border-indigo-500/40 font-bold'
-                : 'bg-white/[0.02] text-desc hover:text-title border-[var(--border-subtle)]'
+              ? 'bg-indigo-500/20 text-indigo-400 border-indigo-500/40 font-bold'
+              : 'bg-white/[0.02] text-desc hover:text-title border-[var(--border-subtle)]'
               }`}
           >
             🔑 Có Token
@@ -379,8 +379,8 @@ export const AccountFilters: React.FC<AccountFiltersProps> = ({
               onApplyFilters(updated);
             }}
             className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all border ${filters.data_quality === 'has_email'
-                ? 'bg-blue-500/20 text-blue-400 border-blue-500/40 font-bold'
-                : 'bg-white/[0.02] text-desc hover:text-title border-[var(--border-subtle)]'
+              ? 'bg-blue-500/20 text-blue-400 border-blue-500/40 font-bold'
+              : 'bg-white/[0.02] text-desc hover:text-title border-[var(--border-subtle)]'
               }`}
           >
             📧 Có Email
@@ -394,8 +394,8 @@ export const AccountFilters: React.FC<AccountFiltersProps> = ({
               onApplyFilters(updated);
             }}
             className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all border ${filters.data_quality === 'missing_core'
-                ? 'bg-zinc-500/20 text-zinc-300 border-zinc-500/40 font-bold'
-                : 'bg-white/[0.02] text-desc hover:text-title border-[var(--border-subtle)]'
+              ? 'bg-zinc-500/20 text-zinc-300 border-zinc-500/40 font-bold'
+              : 'bg-white/[0.02] text-desc hover:text-title border-[var(--border-subtle)]'
               }`}
           >
             ⚪ Thiếu Pass&Cookie
@@ -409,8 +409,8 @@ export const AccountFilters: React.FC<AccountFiltersProps> = ({
               onApplyFilters(updated);
             }}
             className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all border ${filters.data_quality === 'corrupted'
-                ? 'bg-amber-500/20 text-amber-400 border-amber-500/40 font-bold'
-                : 'bg-white/[0.02] text-desc hover:text-title border-[var(--border-subtle)]'
+              ? 'bg-amber-500/20 text-amber-400 border-amber-500/40 font-bold'
+              : 'bg-white/[0.02] text-desc hover:text-title border-[var(--border-subtle)]'
               }`}
           >
             ⚠️ Nick Lỗi / Rác Cần Cứu
@@ -424,8 +424,8 @@ export const AccountFilters: React.FC<AccountFiltersProps> = ({
               onApplyFilters(updated);
             }}
             className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all border ${filters.status === 'TRASH'
-                ? 'bg-rose-500/20 text-rose-400 border-rose-500/40 font-bold'
-                : 'bg-white/[0.02] text-desc hover:text-title border-[var(--border-subtle)]'
+              ? 'bg-rose-500/20 text-rose-400 border-rose-500/40 font-bold'
+              : 'bg-white/[0.02] text-desc hover:text-title border-[var(--border-subtle)]'
               }`}
           >
             🗑️ Thùng Rác (TRASH)

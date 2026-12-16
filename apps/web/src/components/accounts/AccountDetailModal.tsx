@@ -22,6 +22,7 @@ import {
   Coins,
   ExternalLink,
   Zap,
+  Globe,
 } from 'lucide-react';
 
 interface AccountDetailModalProps {
@@ -56,6 +57,9 @@ export const AccountDetailModal: React.FC<AccountDetailModalProps> = ({
         return 'bg-cyan-500/15 text-cyan-600 dark:text-cyan-400 border-cyan-500/30';
       case 'USED':
         return 'bg-purple-500/15 text-purple-600 dark:text-purple-400 border-purple-500/30';
+      case 'ERROR':
+        return 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30';
+      case 'BLACKLISTED':
       case 'BLACKLIST':
       default:
         return 'bg-rose-500/15 text-rose-600 dark:text-rose-400 border-rose-500/30';
@@ -82,26 +86,41 @@ export const AccountDetailModal: React.FC<AccountDetailModalProps> = ({
               </button>
             </div>
             <div className="flex flex-wrap items-center gap-2 mt-1">
-              {/* Platform badge */}
-              <span
-                className={`inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${
-                  account.platform === 'TIKTOK'
-                    ? 'bg-cyan-500/20 text-cyan-400 border-cyan-500/30'
-                    : 'bg-orange-500/20 text-orange-400 border-orange-500/30'
-                }`}
-              >
-                {account.platform === 'TIKTOK' ? (
-                  <>
-                    <Music2 className="w-3 h-3" />
-                    <span>TIKTOK</span>
-                  </>
-                ) : (
-                  <>
-                    <ShoppingBag className="w-3 h-3" />
-                    <span>SHOPEE</span>
-                  </>
-                )}
-              </span>
+              {/* Platform badge (Hỗ trợ đầy đủ 5 phân hệ: SHOPEE / TIKTOK / FACEBOOK / MAIL / OTHER) */}
+              {(() => {
+                const p = (account.platform || 'OTHER').toUpperCase();
+                const cfg: Record<string, { cls: string; icon: React.ReactNode }> = {
+                  TIKTOK: { cls: 'bg-cyan-500/20 text-cyan-400 border-cyan-500/30', icon: <Music2 className="w-3 h-3" /> },
+                  SHOPEE: { cls: 'bg-orange-500/20 text-orange-400 border-orange-500/30', icon: <ShoppingBag className="w-3 h-3" /> },
+                  FACEBOOK: { cls: 'bg-blue-500/20 text-blue-400 border-blue-500/30', icon: <Globe className="w-3 h-3" /> },
+                  MAIL: { cls: 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30', icon: <Mail className="w-3 h-3" /> },
+                };
+                const style = cfg[p] || { cls: 'bg-slate-500/20 text-slate-300 border-slate-500/30', icon: <Globe className="w-3 h-3" /> };
+                return (
+                  <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${style.cls}`}>
+                    {style.icon}
+                    <span>{p}</span>
+                  </span>
+                );
+              })()}
+
+              {/* Health & Mail Health badges */}
+              {account.health_status && account.health_status !== 'UNKNOWN' && (
+                <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                  account.health_status === 'LIVE'
+                    ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30'
+                    : account.health_status === 'IVS_PENDING' || account.health_status === 'SOFT_DEAD'
+                    ? 'bg-amber-500/20 text-amber-400 border-amber-500/30'
+                    : 'bg-rose-500/20 text-rose-400 border-rose-500/30'
+                }`}>
+                  {account.health_status}
+                </span>
+              )}
+              {account.mail_health_status && (
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-teal-500/15 text-teal-400 border border-teal-500/30">
+                  Mail: {account.mail_health_status}
+                </span>
+              )}
 
               {/* Status badge */}
               <span

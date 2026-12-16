@@ -1,6 +1,7 @@
 {
-  "name": "arms-monorepo",
-  "version": "1.0.0",
+  "name": "arms-enterprise",
+  "version": "2.5.0",
+  "description": "ARMS Enterprise V2.5 — Unified Multi-Platform DWH, Live-Checkers, Outlook OAuth2 Vault & Exchange API",
   "private": true,
   "workspaces": [
     "apps/*",
