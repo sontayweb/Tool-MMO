@@ -1,7 +1,7 @@
 {
   "name": "arms-enterprise",
-  "version": "2.5.0",
-  "description": "ARMS Enterprise V2.5 — Unified Multi-Platform DWH, Live-Checkers, Outlook OAuth2 Vault & Exchange API",
+  "version": "4.0.0",
+  "description": "ARMS Enterprise V4.0 — Full Multi-Platform Exchange DWH, Live-Checkers, Outlook OAuth2 Vault, Farm/PnL & KMS Envelope",
   "private": true,
   "workspaces": [
     "apps/*",

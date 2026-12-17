@@ -32,6 +32,12 @@ export class BackupController {
     return this.backupService.listBackups();
   }
 
+  @Get('security-status')
+  @Roles('OWNER', 'MANAGER')
+  async getSecurityStatus() {
+    return this.backupService.getSecurityAndBackupStatus();
+  }
+
   @Get('download/:fileName')
   @Roles('OWNER', 'MANAGER')
   async downloadBackup(

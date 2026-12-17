@@ -1083,17 +1083,257 @@ export class AccountsService {
     return {
       total_machines: groups.length,
       total_assigned_accounts: groups.reduce((acc, g) => acc + g.total_accounts, 0),
-      machines: groups.map(g => ({
-        machine_id: g._id,
-        total_accounts: g.total_accounts,
-        available: g.available,
-        live: g.live,
-        sold: g.sold,
-        error: g.error,
-        with_cookie: g.with_cookie,
-        platforms: g.platforms || [],
-        last_scan_at: g.last_scan_at
-      }))
+      critical_machines: groups.filter(g => g.total_accounts > 0 && (g.error / g.total_accounts) >= 0.3).length,
+      machines: groups.map(g => {
+        const bannedRate = g.total_accounts > 0 ? Number(((g.error / g.total_accounts) * 100).toFixed(1)) : 0;
+        const healthAlert = bannedRate >= 30 ? 'CRITICAL' : (bannedRate >= 15 ? 'WARNING' : 'HEALTHY');
+        return {
+          machine_id: g._id,
+          total_accounts: g.total_accounts,
+          available: g.available,
+          live: g.live,
+          sold: g.sold,
+          error: g.error,
+          banned_rate: bannedRate,
+          health_alert: healthAlert,
+          with_cookie: g.with_cookie,
+          platforms: g.platforms || [],
+          last_scan_at: g.last_scan_at
+        };
+      })
+    };
+  }
+
+  // ----------------------------------------------------------------
+  // BOXPHONE FARM AUTO-PROVISIONING API (ARMS-E15)
+  // ----------------------------------------------------------------
+  async provisionFarmMachine(
+    body: {
+      machine_id: string;
+      quantity: number;
+      platform?: string;
+      only_live?: boolean;
+      has_cookie?: boolean;
+    },
+    actor: { username: string; role: string }
+  ) {
+    const machineId = (body.machine_id || '').trim().toUpperCase();
+    if (!machineId) throw new BadRequestException('machine_id là bắt buộc (VD: P2K1)');
+    const qty = Math.floor(Number(body.quantity) || 0);
+    if (qty < 1 || qty > 100) throw new BadRequestException('quantity phải từ 1 đến 100 tài khoản mỗi lần cấp phát');
+
+    const platform = (body.platform || 'SHOPEE').toUpperCase();
+    const filter: any = {
+      platform,
+      status: 'AVAILABLE',
+      machine_id: { $in: [null, ''] }
+    };
+    if (body.only_live) filter.health_status = 'LIVE';
+    if (body.has_cookie) {
+      filter.$or = [
+        { 'quality.has_cookie': true },
+        { cookie_enc: { $nin: [null, ''] } },
+        { shopee_cookies_enc: { $nin: [null, ''] } }
+      ];
+    }
+
+    const now = new Date();
+    const provisioned: any[] = [];
+    for (let i = 0; i < qty; i++) {
+      const assigned = await this.accountModel.findOneAndUpdate(
+        filter,
+        {
+          $set: { machine_id: machineId },
+          $push: {
+            history: {
+              action: 'FARM_PROVISIONED',
+              actor_id: actor.username,
+              timestamp: now,
+              note: `Cấp phát tự động vào máy Boxphone ${machineId}`
+            }
+          }
+        },
+        { new: true, sort: { health_status: 1, updatedAt: -1 } }
+      ).lean();
+      if (!assigned) break;
+      provisioned.push(assigned);
+    }
+
+    await this.auditService.record({
+      action: 'FARM_PROVISION_MACHINE',
+      actor_id: actor.username,
+      actor_username: actor.username,
+      platform,
+      details: { machine_id: machineId, requested: qty, provisioned: provisioned.length }
+    });
+
+    return {
+      machine_id: machineId,
+      platform,
+      requested: qty,
+      provisioned: provisioned.length,
+      accounts: provisioned.map(a => this.formatAccount(a, actor.role))
+    };
+  }
+
+  // ----------------------------------------------------------------
+  // VENDOR SETTLEMENT & REAL-TIME NET MARGIN PnL LEDGER (ARMS-E16)
+  // ----------------------------------------------------------------
+  async assignVendorCost(
+    body: {
+      source_file?: string;
+      batch_id?: string;
+      vendor_name: string;
+      unit_cost_price: number;
+      warranty_hours?: number;
+      platform?: string;
+    },
+    actor: { username: string; role: string }
+  ) {
+    const vendorName = (body.vendor_name || '').trim();
+    if (!vendorName) throw new BadRequestException('vendor_name là bắt buộc');
+    if (!body.source_file && !body.batch_id) {
+      throw new BadRequestException('Cần truyền source_file hoặc batch_id để gán giá vốn lô hàng');
+    }
+    const unitCost = Math.max(0, Number(body.unit_cost_price) || 0);
+    const warrantyHours = Math.max(0, Number(body.warranty_hours) || 24);
+
+    const filter: any = { status: { $ne: 'TRASH' } };
+    if (body.source_file) filter['metadata.source_file'] = body.source_file.trim();
+    if (body.batch_id) filter['metadata.batch_id'] = body.batch_id;
+    if (body.platform && body.platform !== 'ALL') filter.platform = body.platform.toUpperCase();
+
+    const res = await this.accountModel.updateMany(filter, {
+      $set: {
+        'metadata.vendor_name': vendorName,
+        'metadata.cost_price': unitCost,
+        'metadata.warranty_hours': warrantyHours
+      }
+    });
+
+    await this.auditService.record({
+      action: 'VENDOR_COST_ASSIGNED',
+      actor_id: actor.username,
+      actor_username: actor.username,
+      platform: body.platform || 'ALL',
+      details: {
+        vendor_name: vendorName,
+        source_file: body.source_file,
+        unit_cost_price: unitCost,
+        warranty_hours: warrantyHours,
+        matched: res.matchedCount,
+        modified: res.modifiedCount
+      }
+    });
+
+    return {
+      vendor_name: vendorName,
+      unit_cost_price: unitCost,
+      warranty_hours: warrantyHours,
+      matched_accounts: res.matchedCount,
+      updated_accounts: res.modifiedCount,
+      total_cost_assigned: unitCost * res.matchedCount
+    };
+  }
+
+  async getVendorPnLSummary(params?: { platform?: string; limit?: number }) {
+    const matchFilter: any = { status: { $ne: 'TRASH' } };
+    if (params?.platform && params.platform !== 'ALL') {
+      matchFilter.platform = params.platform.toUpperCase();
+    }
+    const limit = Math.min(Math.max(Number(params?.limit) || 25, 1), 100);
+
+    const rows = await this.accountModel.aggregate([
+      { $match: matchFilter },
+      {
+        $group: {
+          _id: {
+            $ifNull: [
+              '$metadata.vendor_name',
+              { $ifNull: ['$metadata.source_file', 'Nguồn Không Xác Định'] }
+            ]
+          },
+          is_tagged_vendor: { $max: { $cond: [{ $ne: [{ $ifNull: ['$metadata.vendor_name', ''] }, ''] }, 1, 0] } },
+          total_accounts: { $sum: 1 },
+          live_count: { $sum: { $cond: [{ $eq: ['$health_status', 'LIVE'] }, 1, 0] } },
+          ivs_count: { $sum: { $cond: [{ $eq: ['$health_status', 'IVS_PENDING'] }, 1, 0] } },
+          available_count: { $sum: { $cond: [{ $eq: ['$status', 'AVAILABLE'] }, 1, 0] } },
+          sold_count: { $sum: { $cond: [{ $eq: ['$status', 'SOLD'] }, 1, 0] } },
+          error_claimable_count: {
+            $sum: {
+              $cond: [
+                { $or: [{ $eq: ['$health_status', 'DEAD'] }, { $eq: ['$status', 'ERROR'] }] },
+                1,
+                0
+              ]
+            }
+          },
+          total_cost: { $sum: { $ifNull: ['$metadata.cost_price', 0] } },
+          total_revenue: {
+            $sum: {
+              $cond: [
+                { $eq: ['$status', 'SOLD'] },
+                { $ifNull: ['$consumption.unit_price', 0] },
+                0
+              ]
+            }
+          },
+          estimated_claim_value: {
+            $sum: {
+              $cond: [
+                { $eq: ['$health_status', 'DEAD'] },
+                { $ifNull: ['$metadata.cost_price', 0] },
+                0
+              ]
+            }
+          },
+          platforms: { $addToSet: '$platform' }
+        }
+      },
+      { $sort: { is_tagged_vendor: -1, total_revenue: -1, total_cost: -1, total_accounts: -1 } },
+      { $limit: limit }
+    ]);
+
+    const vendors = rows.map(r => {
+      const netMargin = r.total_revenue - r.total_cost + r.estimated_claim_value;
+      const liveRate = r.total_accounts > 0 ? Number(((r.live_count / r.total_accounts) * 100).toFixed(1)) : 0;
+      const deadRate = r.total_accounts > 0 ? Number(((r.error_claimable_count / r.total_accounts) * 100).toFixed(1)) : 0;
+      return {
+        vendor_name: r._id,
+        is_tagged_vendor: Boolean(r.is_tagged_vendor),
+        platforms: r.platforms || [],
+        total_accounts: r.total_accounts,
+        live_count: r.live_count,
+        ivs_count: r.ivs_count,
+        available_count: r.available_count,
+        sold_count: r.sold_count,
+        error_claimable_count: r.error_claimable_count,
+        live_rate: liveRate,
+        dead_rate: deadRate,
+        total_cost: r.total_cost,
+        total_revenue: r.total_revenue,
+        estimated_claim_value: r.estimated_claim_value,
+        net_margin: netMargin
+      };
+    });
+
+    const totals = vendors.reduce(
+      (acc, v) => {
+        acc.total_accounts += v.total_accounts;
+        acc.total_sold += v.sold_count;
+        acc.total_cost += v.total_cost;
+        acc.total_revenue += v.total_revenue;
+        acc.total_claim_value += v.estimated_claim_value;
+        acc.total_net_margin += v.net_margin;
+        return acc;
+      },
+      { total_accounts: 0, total_sold: 0, total_cost: 0, total_revenue: 0, total_claim_value: 0, total_net_margin: 0 }
+    );
+
+    return {
+      vendor_count: vendors.length,
+      totals,
+      vendors
     };
   }
 
@@ -1211,7 +1451,7 @@ export class AccountsService {
     const ml = mailAgg[0] || { total: 0, available: 0, dead: 0 };
 
     return {
-      ecosystem_version: '2.5.0',
+      ecosystem_version: '4.0.0',
       database: db.name,
       shopee: {
         total: sp.total,

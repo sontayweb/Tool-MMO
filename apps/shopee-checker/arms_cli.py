@@ -6,6 +6,7 @@ Single entry point for all ARMS automation & verification workers:
   - `python apps/shopee-checker/arms_cli.py shopee-sync [--concurrency 2 --proxy-file ...]`
   - `python apps/shopee-checker/arms_cli.py mail-harvest [--target ivs_pending --limit 50 --workers 3]`
   - `python apps/shopee-checker/arms_cli.py mail-health [--limit 200 --bridge-otp TikTok]`
+  - `python apps/shopee-checker/arms_cli.py ivs-unlock [--limit 395 --workers 8]`
   - `python apps/shopee-checker/arms_cli.py cookie-keepalive [--limit 100]`
   - `python apps/shopee-checker/arms_cli.py tiktok-check [--limit 100]`
 """
@@ -57,7 +58,7 @@ def cmd_status(_args) -> int:
     prx_summary = ProxyManager().get_health_summary()
 
     report = {
-        "arms_ecosystem_version": "2.5.0",
+        "arms_ecosystem_version": "4.0.0",
         "mongodb_db": db_name,
         "api_url": api_url,
         "api_key_configured": bool(api_key),
@@ -105,6 +106,13 @@ def main(argv=None) -> int:
     p_mail.add_argument("--bridge-otp", default="")
     p_mail.add_argument("--proxy-file", default="")
     p_mail.add_argument("--dry-run", action="store_true")
+
+    p_ivs = sub.add_parser("ivs-unlock", help="Quét Graph API mở khóa Shopee IVS_PENDING đã có sẵn token (ARMS-E11)")
+    p_ivs.add_argument("--limit", type=int, default=395)
+    p_ivs.add_argument("--workers", type=int, default=8)
+    p_ivs.add_argument("--use-browser", action="store_true")
+    p_ivs.add_argument("--proxy-file", default="")
+    p_ivs.add_argument("--dry-run", action="store_true")
 
     p_ck = sub.add_parser("cookie-keepalive", help="Nuôi Cookie Shopee sống & cập nhật Xu không cần Login (ARMS-E12)")
     p_ck.add_argument("--limit", type=int, default=50)
@@ -158,6 +166,18 @@ def main(argv=None) -> int:
             bridge_otp_platform=args.bridge_otp,
             dry_run=args.dry_run,
         )
+        return 0
+    if args.command == "ivs-unlock":
+        from checker_engine.ivs_unlocker import run_ivs_token_unlock_batch
+
+        res = run_ivs_token_unlock_batch(
+            limit=args.limit,
+            workers=args.workers,
+            use_browser=args.use_browser,
+            proxy_file=args.proxy_file,
+            dry_run=args.dry_run,
+        )
+        print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0
     if args.command == "cookie-keepalive":
         from cookie_keepalive import CookieKeepAliveService

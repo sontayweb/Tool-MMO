@@ -58,8 +58,16 @@ def ping_shopee_cookie(
     Gọi nhẹ `/api/v4/coin/get_user_coins_summary` bằng Cookie sẵn có.
     Trả về: `{alive: bool, coins: int, expired: bool, error: str}`.
     """
-    if not cookie_dict or not any(k in cookie_dict for k in ("SPC_EC", "SPC_ST", "SPC_U", "SPC_F")):
-        return {"alive": False, "coins": 0, "expired": True, "error": "missing_spc_cookie"}
+    # Chỉ cookie phiên đăng nhập thực sự (SPC_EC / SPC_ST / SPC_U / SPC_CDS_V4) mới dùng để ping Xu;
+    # Tài khoản chỉ có `SPC_F` (device fingerprint) KHÔNG được xem là expired để tránh hạ oan nick LIVE!
+    if not cookie_dict or not any(k in cookie_dict for k in ("SPC_EC", "SPC_ST", "SPC_U", "SPC_CDS_V4")):
+        return {
+            "alive": False,
+            "coins": 0,
+            "expired": False,
+            "no_auth_cookie": True,
+            "error": "missing_auth_cookie",
+        }
 
     headers = {
         "accept": "application/json",
@@ -140,7 +148,7 @@ class CookieKeepAliveService:
             cursor = cursor.limit(limit)
         accounts = list(cursor)
 
-        stats = {"total": len(accounts), "alive": 0, "expired": 0, "network_error": 0, "total_coins": 0}
+        stats = {"total": len(accounts), "alive": 0, "expired": 0, "skipped_no_auth": 0, "network_error": 0, "total_coins": 0}
         if not accounts:
             logger.info(f"[CookieKeepAlive] Không tìm thấy tài khoản Shopee có Cookie trong {self.db_name}.")
             return stats
@@ -197,6 +205,8 @@ class CookieKeepAliveService:
                 if r["alive"]:
                     stats["alive"] += 1
                     stats["total_coins"] += r.get("coins", 0)
+                elif r.get("no_auth_cookie"):
+                    stats["skipped_no_auth"] += 1
                 elif r["expired"]:
                     stats["expired"] += 1
                 else:
@@ -204,7 +214,8 @@ class CookieKeepAliveService:
 
         logger.info(
             f"✅ [CookieKeepAlive] Done: alive={stats['alive']}/{stats['total']}, "
-            f"expired={stats['expired']}, net_err={stats['network_error']}, coins={stats['total_coins']:,}"
+            f"expired={stats['expired']}, skipped_no_auth={stats['skipped_no_auth']}, "
+            f"net_err={stats['network_error']}, coins={stats['total_coins']:,}"
         )
         return stats
 

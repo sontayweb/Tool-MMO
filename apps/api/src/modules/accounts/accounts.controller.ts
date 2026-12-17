@@ -39,6 +39,33 @@ export class AccountsController {
     return this.accountsService.getFarmMachines(platform);
   }
 
+  @Post('farm/provision')
+  @Roles('OWNER', 'MANAGER')
+  async provisionFarmMachine(@Body() body: any, @Request() req: any) {
+    return this.accountsService.provisionFarmMachine(body, req.user);
+  }
+
+  // ----------------------------------------------------------------
+  // VENDOR SETTLEMENT & REAL-TIME PnL LEDGER (ARMS-E16)
+  // ----------------------------------------------------------------
+  @Get('pnl/vendors')
+  @Roles('OWNER', 'MANAGER')
+  async getVendorPnLSummary(
+    @Query('platform') platform?: string,
+    @Query('limit') limit?: string
+  ) {
+    return this.accountsService.getVendorPnLSummary({
+      platform,
+      limit: limit ? parseInt(limit, 10) : 25
+    });
+  }
+
+  @Post('pnl/assign-cost')
+  @Roles('OWNER', 'MANAGER')
+  async assignVendorCost(@Body() body: any, @Request() req: any) {
+    return this.accountsService.assignVendorCost(body, req.user);
+  }
+
   // ----------------------------------------------------------------
   // ECOSYSTEM V2.5 OVERVIEW, MAIL VAULT & ATOMIC EXCHANGE FULFILLMENT
   // ----------------------------------------------------------------

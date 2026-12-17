@@ -1,5 +1,5 @@
-# ARMS Enterprise (`arms-enterprise` v2.5 — Unified Ecosystem)
-**Multi-Platform Account Resource Warehouse, Live-Checkers, Outlook OAuth2 Vault & Atomic Exchange API (Shopee, TikTok, Facebook, Mail)**
+# ARMS Enterprise (`arms-enterprise` v4.0 — Full Exchange Platform · 20/20 Epics)
+**Multi-Platform Account Resource Warehouse, Live-Checkers, Outlook OAuth2 Vault, Boxphone Farm, Vendor PnL, KMS Envelope Encryption & Atomic Exchange API (Shopee, TikTok, Facebook, Mail)**
 
 ---
 
@@ -39,12 +39,12 @@
 ```text
 arms-enterprise/
 ├── apps/
-│   ├── api/                  # (@arms/api) NestJS 11 REST API, RBAC, Drive Ingress, Checker Lease, Mail Vault & Atomic Exchange API
-│   ├── web/                  # (@arms/web) Next.js 16 + Tailwind v4 Lean 7-Tab Operations Dashboard + V2.5 Telemetry
-│   ├── worker/               # (@arms/worker) BullMQ Background Worker (Scan, Export, Sanitation)
-│   └── shopee-checker/       # (Python V2.5) Unified CLI (`arms_cli.py`): Shopee Sync + Proxy Pool, Outlook OAuth2 Harvester, IVS Unlocker, Cookie Keep-Alive, Mail Health & OTP Bridge, TikTok Checker
+│   ├── api/                  # (@arms/api) NestJS 11 REST API, RBAC, Drive Ingress, Checker Lease, Mail Vault, Farm/PnL, KMS & Atomic Exchange API
+│   ├── web/                  # (@arms/web) Next.js 16 + Tailwind v4 Modular 7-Tab Operations Dashboard (page.tsx 333 lines), Telemetry, Vendor PnL & KMS Status
+│   ├── worker/               # (@arms/worker) BullMQ Background Worker & Automated Cron (Nightly Sanitation 03:00 + Daily Gzip Backup 03:30)
+│   └── shopee-checker/       # (Python V4.0) Unified CLI (`arms_cli.py`): Shopee Sync + Proxy Pool, Outlook OAuth2 Harvester, IVS Unlocker, Cookie Keep-Alive, Mail Health & OTP Bridge, TikTok oEmbed Checker
 ├── packages/
-│   └── shared/               # (@arms/shared) Mongoose Schemas, AES-256-GCM Crypto, Smart AccountParser (AUTO), Domain Rules
+│   └── shared/               # (@arms/shared) Mongoose Schemas (+Vendor PnL), KMS Envelope AES-256-GCM Crypto (V1+V2), Smart AccountParser (AUTO), Domain Rules
 ├── apps-script/              # Google Apps Script (Code.gs v2.5.0) đồng bộ trực tiếp từ Google Sheets
 ├── config/
 │   └── credentials/          # Chứa google_token.json & client_secret_*.json (Git-ignored)
@@ -104,10 +104,13 @@ npm run dev
 python apps/shopee-checker/arms_cli.py status
 python apps/shopee-checker/arms_cli.py shopee-sync --concurrency 2 --proxy-file apps/shopee-checker/data/proxies.txt
 python apps/shopee-checker/arms_cli.py mail-harvest --target ivs_pending --limit 50 --workers 3
-python apps/shopee-checker/arms_cli.py mail-health --limit 200 --bridge-otp TikTok
+python apps/shopee-checker/arms_cli.py mail-health --limit 0 --workers 10
+python apps/shopee-checker/arms_cli.py ivs-unlock --limit 395 --workers 10
 python apps/shopee-checker/arms_cli.py cookie-keepalive --limit 100
-python apps/shopee-checker/arms_cli.py tiktok-check --limit 100
+python apps/shopee-checker/arms_cli.py tiktok-check --limit 100 --workers 8
 ```
+
+> **Lưu ý hạ tầng Windows cho `apps/worker` (BullMQ)**: BullMQ yêu cầu Redis `>= 5.0.0` (bản Redis for Windows cũ `3.0.504` không hỗ trợ Redis Streams). Nếu cần chạy hàng đợi BullMQ song song trên máy Windows, khuyến nghị nâng cấp sang Memurai hoặc Redis 7 qua Docker/WSL; toàn bộ `apps/api`, `apps/web` và `arms_cli.py` hoạt động độc lập 100% không bị phụ thuộc bản Redis này.
 
 ### 4.2. Chạy Kiểm Thử (Unit Tests)
 ```bash

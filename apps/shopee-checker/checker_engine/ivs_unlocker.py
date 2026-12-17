@@ -148,9 +148,29 @@ class IvsUnlocker:
                 resp = client.get(link)
                 final_url = str(resp.url)
                 cookies = {**(existing_cookies or {}), **dict(resp.cookies)}
-                if resp.status_code == 200:
+                body_low = (resp.text or "")[:4000].lower()
+                final_low = final_url.lower()
+                is_non_verify = (
+                    "help.shopee.vn" in final_low
+                    or "/portal/" in final_low
+                    or "universal-link" in final_low
+                )
+                is_expired = (
+                    "/buyer/login" in final_low
+                    or "link has expired" in body_low
+                    or "liên kết đã hết hạn" in body_low
+                    or "link đã hết hạn" in body_low
+                    or "invalid link" in body_low
+                )
+                if is_non_verify:
+                    logger.info(f"⏭️ [IvsUnlocker] Bỏ qua link CSKH không phải link xác minh: {final_url[:70]}")
+                    return False, "NOT_VERIFY_LINK", cookies
+                if resp.status_code == 200 and not is_expired:
                     logger.info(f"✅ [IvsUnlocker] Kích hoạt thành công link Shopee: {final_url[:70]}")
                     return True, final_url, cookies
+                if is_expired:
+                    logger.info(f"⏳ [IvsUnlocker] Link xác minh Shopee đã hết hạn: {final_url[:70]}")
+                    return False, "LINK_EXPIRED", cookies
                 logger.warning(f"⚠️ [IvsUnlocker] Shopee trả về HTTP {resp.status_code} khi kích hoạt link")
                 return False, f"HTTP_{resp.status_code}", cookies
         except Exception as e:
@@ -198,3 +218,159 @@ class IvsUnlocker:
         except Exception as e:
             logger.error(f"❌ [IvsUnlocker] Lỗi kích hoạt link Shopee qua Playwright: {e}")
             return False, str(e), {}
+
+
+def run_ivs_token_unlock_batch(
+    mongo_uri: Optional[str] = None,
+    db_name: Optional[str] = None,
+    limit: int = 395,
+    workers: int = 8,
+    use_browser: bool = False,
+    proxy_file: str = "",
+    dry_run: bool = False,
+) -> Dict[str, int]:
+    """
+    Quét thuần Microsoft Graph API (zero browser overhead) trên các tài khoản Shopee `IVS_PENDING`
+    ĐÃ CÓ `mail_oauth2.refresh_token` trong DWH (`arms_v2`):
+      1. Xác thực & xoay vòng token OAuth2 nếu còn sống.
+      2. Đọc hòm thư tìm link xác minh Shopee (`shp.ee/dlink`, `shopee.vn/verify`) hoặc OTP.
+      3. Kích hoạt link xác minh nếu còn hiệu lực và nâng trạng thái `LIVE` (khóa chống bán trùng `SOLD`/`USED`).
+    """
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+    import pymongo
+    from checker_engine.arms_config import get_arms_mongo_config
+    from checker_engine.crypto_utils import get_default_crypto
+    from checker_engine.proxy_manager import ProxyManager
+
+    cfg_uri, cfg_db = get_arms_mongo_config()
+    client = pymongo.MongoClient(mongo_uri or cfg_uri)
+    db = client[db_name or cfg_db]
+    crypto = get_default_crypto()
+    proxy_mgr = ProxyManager(proxies_file=proxy_file) if proxy_file else None
+    unlocker = IvsUnlocker()
+
+    query = {
+        "platform": "SHOPEE",
+        "health_status": "IVS_PENDING",
+        "status": {"$nin": ["SOLD", "USED", "TRASH"]},
+        "custom_metadata.mail_oauth2.refresh_token": {"$exists": True, "$ne": ""},
+    }
+    cursor = db.accounts.find(
+        query,
+        {"username": 1, "email": 1, "custom_metadata.mail_oauth2": 1},
+    )
+    if limit > 0:
+        cursor = cursor.limit(limit)
+    accounts = list(cursor)
+
+    stats: Dict[str, int] = {
+        "total": len(accounts),
+        "token_active": 0,
+        "token_expired": 0,
+        "network_error": 0,
+        "link_found": 0,
+        "unlocked_live": 0,
+        "link_expired": 0,
+        "otp_found": 0,
+        "no_mail_found": 0,
+    }
+    if not accounts:
+        client.close()
+        return stats
+
+    logger.info(
+        f"🔓 [IvsTokenUnlock] DB={db_name or cfg_db} | Scanning {len(accounts)} Shopee IVS_PENDING "
+        f"accounts with existing OAuth2 tokens (workers={workers}, dry_run={dry_run})"
+    )
+
+    def process_one(acc: Dict[str, Any]) -> Dict[str, int]:
+        local = {k: 0 for k in stats if k != "total"}
+        email = (acc.get("email") or acc.get("username") or "").strip()
+        rt = ((acc.get("custom_metadata") or {}).get("mail_oauth2") or {}).get("refresh_token", "")
+        proxy = proxy_mgr.get_proxy() if proxy_mgr else None
+        mc = OAuth2MailClient(email=email, refresh_token=rt, proxy_url=proxy)
+        ok, status_str, rotated_rt, detail = mc.check_token_health()
+        if proxy_mgr and proxy:
+            proxy_mgr.report_result(proxy, ok=(status_str != "NETWORK_ERROR"), reason=detail[:40])
+
+        now_iso = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        update_set: Dict[str, Any] = {
+            "custom_metadata.ivs_last_mail_scan_at": now_iso,
+        }
+        if status_str == "TOKEN_ACTIVE":
+            local["token_active"] = 1
+            update_set["mail_health_status"] = "TOKEN_ACTIVE"
+            update_set["custom_metadata.mail_oauth2.last_checked_at"] = now_iso
+            if rotated_rt and rotated_rt != rt:
+                update_set["custom_metadata.mail_oauth2.refresh_token"] = rotated_rt
+        elif status_str == "TOKEN_EXPIRED":
+            local["token_expired"] = 1
+            update_set["mail_health_status"] = "TOKEN_EXPIRED"
+            update_set["custom_metadata.mail_oauth2.last_checked_at"] = now_iso
+            if not dry_run:
+                db.accounts.update_one(
+                    {"_id": acc["_id"], "status": {"$nin": ["SOLD", "USED"]}},
+                    {"$set": update_set},
+                )
+            return local
+        else:
+            local["network_error"] = 1
+            return local
+
+        res = mc.read_inbox_and_extract_verification(platform="Shopee", max_messages=8)
+        if not res:
+            local["no_mail_found"] = 1
+        else:
+            vlink = res.get("verification_link")
+            otp = res.get("otp")
+            if otp:
+                local["otp_found"] = 1
+                update_set["custom_metadata.last_shopee_otp"] = otp
+                update_set["custom_metadata.last_shopee_mail_at"] = res.get("received_at")
+            if vlink:
+                local["link_found"] = 1
+                update_set["custom_metadata.last_shopee_verify_link"] = vlink
+                act_ok, act_detail, cookies = unlocker.activate_shopee_verification_link(
+                    vlink,
+                    use_browser=use_browser,
+                    proxy_url=proxy,
+                )
+                if act_ok:
+                    local["unlocked_live"] = 1
+                    update_set["health_status"] = "LIVE"
+                    update_set["custom_metadata.ivs_unlocked_at"] = now_iso
+                    update_set["custom_metadata.ivs_unlock_url"] = act_detail
+                    if cookies and crypto and any(k in cookies for k in ("SPC_ST", "SPC_EC", "SPC_U", "SPC_F")):
+                        c_str = "; ".join(f"{k}={v}" for k, v in cookies.items() if k and v)
+                        enc = crypto.encrypt(c_str)
+                        update_set["cookie_enc"] = enc
+                        update_set["shopee_cookies_enc"] = enc
+                elif act_detail == "LINK_EXPIRED":
+                    local["link_expired"] = 1
+                    update_set["custom_metadata.ivs_last_link_status"] = "LINK_EXPIRED"
+                else:
+                    update_set["custom_metadata.ivs_last_link_status"] = act_detail[:80]
+            elif not otp:
+                local["no_mail_found"] = 1
+
+        if not dry_run:
+            db.accounts.update_one(
+                {"_id": acc["_id"], "status": {"$nin": ["SOLD", "USED"]}},
+                {"$set": update_set},
+            )
+        return local
+
+    with ThreadPoolExecutor(max_workers=max(1, workers)) as ex:
+        for fut in as_completed([ex.submit(process_one, a) for a in accounts]):
+            part = fut.result()
+            for k, v in part.items():
+                stats[k] += v
+
+    client.close()
+    logger.info(
+        f"✅ [IvsTokenUnlock] Done: total={stats['total']} | token_active={stats['token_active']} "
+        f"| token_expired={stats['token_expired']} | link_found={stats['link_found']} "
+        f"| unlocked_live={stats['unlocked_live']} | link_expired={stats['link_expired']} "
+        f"| otp_found={stats['otp_found']} | no_mail={stats['no_mail_found']}"
+    )
+    return stats

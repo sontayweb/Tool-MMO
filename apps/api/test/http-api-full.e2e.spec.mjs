@@ -389,7 +389,7 @@ describe('ARMS Full-Stack Real HTTP E2E Test Suite (Live NestJS + Isolated arms_
     // 2. Ecosystem Overview endpoint
     const eco = await apiFetch('/accounts/ecosystem/overview');
     assert.strictEqual(eco.status, 200);
-    assert.strictEqual(eco.data.ecosystem_version, '2.5.0');
+    assert.strictEqual(eco.data.ecosystem_version, '4.0.0');
     assert.ok(eco.data.shopee.ivs_pending >= 1);
     assert.ok(eco.data.tiktok.available >= 3);
     assert.strictEqual(eco.data.integrity.corrupted_active, 0);
@@ -460,5 +460,63 @@ describe('ARMS Full-Stack Real HTTP E2E Test Suite (Live NestJS + Isolated arms_
     assert.strictEqual(gsPing.status, 201);
     assert.strictEqual(gsJson.ok, true);
     assert.strictEqual(gsJson.status, 'CONNECTED');
+  });
+
+  it('TC-07: V3/V4 Boxphone Farm Provisioning (E15), Vendor PnL Net Margin (E16) & KMS Security Status (E20)', async () => {
+    // 1. Seed 2 clean Shopee accounts for Farm Provisioning + Vendor Cost PnL
+    for (const u of ['farm_sp_01', 'farm_sp_02']) {
+      const r = await apiFetch('/accounts', {
+        method: 'POST',
+        body: JSON.stringify({ platform: 'SHOPEE', username: u, password: `FpPass@${u}`, source_file: 'Vendor_Alpha_Lot1.xlsx' })
+      });
+      assert.strictEqual(r.status, 201);
+    }
+
+    // 2. ARMS-E15: Provision 2 accounts atomically onto Boxphone machine P2K9
+    const prov = await apiFetch('/accounts/farm/provision', {
+      method: 'POST',
+      body: JSON.stringify({ machine_id: 'p2k9', quantity: 2, platform: 'SHOPEE' })
+    });
+    assert.ok(prov.status === 200 || prov.status === 201);
+    assert.strictEqual(prov.data.machine_id, 'P2K9');
+    assert.strictEqual(prov.data.provisioned, 2);
+
+    const machines = await apiFetch('/accounts/farm/machines?platform=SHOPEE');
+    assert.strictEqual(machines.status, 200);
+    const p2k9 = machines.data.machines.find(m => m.machine_id === 'P2K9');
+    assert.ok(p2k9 && p2k9.total_accounts === 2 && p2k9.health_alert === 'HEALTHY');
+
+    // 3. ARMS-E16: Assign Vendor Cost & verify Real-Time PnL Net Margin
+    await cleanConn.db.collection('accounts').updateMany(
+      { username_normalized: { $in: ['farm_sp_01', 'farm_sp_02'] } },
+      { $set: { 'metadata.source_file': 'Vendor_Alpha_Lot1.xlsx' } }
+    );
+    const assign = await apiFetch('/accounts/pnl/assign-cost', {
+      method: 'POST',
+      body: JSON.stringify({ source_file: 'Vendor_Alpha_Lot1.xlsx', vendor_name: 'Vendor_Alpha', unit_cost_price: 3000, warranty_hours: 48 })
+    });
+    assert.ok(assign.status === 200 || assign.status === 201);
+    assert.strictEqual(assign.data.matched_accounts, 2);
+    assert.strictEqual(assign.data.total_cost_assigned, 6000);
+
+    // Sell 1 of the 2 accounts at 10,000 -> Revenue 10,000 - Cost 6,000 = +4,000 Net Margin!
+    await apiFetch('/accounts/bulk-sold', {
+      method: 'POST',
+      body: JSON.stringify({ usernames: ['farm_sp_01'], sold_to: 'Khach_PnL', unit_price: 10000, platform: 'SHOPEE' })
+    });
+
+    const pnl = await apiFetch('/accounts/pnl/vendors?platform=SHOPEE');
+    assert.strictEqual(pnl.status, 200);
+    const alpha = pnl.data.vendors.find(v => v.vendor_name === 'Vendor_Alpha');
+    assert.ok(alpha, 'Vendor_Alpha must appear in PnL ledger');
+    assert.strictEqual(alpha.total_cost, 6000);
+    assert.strictEqual(alpha.total_revenue, 10000);
+    assert.strictEqual(alpha.net_margin, 4000);
+
+    // 4. ARMS-E20: KMS Envelope Encryption & Automated Backup Status Endpoint
+    const sec = await apiFetch('/backup/security-status');
+    assert.strictEqual(sec.status, 200);
+    assert.ok(sec.data.kms && sec.data.kms.active_key_id);
+    assert.strictEqual(sec.data.backup.automated_daily_schedule, '0 3 * * *');
   });
 });

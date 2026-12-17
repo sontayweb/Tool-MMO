@@ -87,18 +87,20 @@ node --test apps/api/test/accounts-checker.unit.spec.mjs
 python -m pytest apps/shopee-checker/tests/test_arms_sync_worker.py apps/shopee-checker/tests/test_parser.py apps/shopee-checker/tests/test_hasher.py
 ```
 
-### Bước 3: Bản Đồ Dữ Liệu Thực Tế Hiện Tại (Snapshot Bàn Giao V2.5 — Blue-Green `arms_v2`)
+### Bước 3: Bản Đồ Dữ Liệu Thực Tế Hiện Tại (Snapshot Bàn Giao V4.0 — 20/20 Epics Completed · Blue-Green `arms_v2`)
 - **Database MongoDB Production Hiện Hành (`.env` Single Source of Truth)**: `mongodb://localhost:27017/arms_v2`
   - Collection `accounts`: **53.123 bản ghi sạch (0/7 lỗi toàn vẹn)** (`SHOPEE: 35.550`, `TIKTOK: 17.073`, `MAIL: 486`, `FACEBOOK: 14`).
-  - Bảo toàn **100%** tài sản kiểm định: `929 LIVE`, `4.374 IVS_PENDING`, **`1.323` OAuth2 `mail_oauth2` tokens** (`395` nick `IVS_PENDING` đã có sẵn token để mở khóa), `31.005` nick Shopee có Cookie.
+  - Bảo toàn & kiểm chứng thực tế **100%** tài sản: **`980 LIVE`** (đã cộng thêm `+3` Shopee IVS mở khóa `vn.shp.ee/dlink` & `+49` TikTok LIVE qua oEmbed API), `4.371 IVS_PENDING`, **`1.323/1.323` OAuth2 `mail_oauth2` tokens `TOKEN_ACTIVE`** (0 hết hạn, đã xoay vòng token mới), `31.005` nick Shopee có Cookie.
   - Collection `quarantine_junk_accounts` (`3.557` bản ghi rác/Proxy/ngày seeding) & `quarantine_merged_duplicates` (`5.568` bản ghi trùng đã hợp nhất đồng thuận).
-  - Collection `raw_accounts` (`4.768` bản ghi Bronze), `auditlogs` (`228`), `teams` (`5`), `checker_sessions`, `worker_heartbeats`.
+  - Collection `raw_accounts` (`4.768` bản ghi Bronze), `auditlogs`, `teams` (`5`), `checker_sessions`, `worker_heartbeats`.
   - **Database Rollback Gốc**: `mongodb://localhost:27017/arms` (`62.248` bản ghi) được giữ nguyên vẹn 100% để rollback trong 10 giây.
 - **Kho File `.txt` Đã Thu Thập Trên Máy**: `data/collected_accounts_txt/`
   - Tổng cộng **136 file `.txt` độc nhất** (**5.123 dòng**): `shopee/` (125 file), `tiktok/` (8 file), `chua_gan_nhan/` (3 file) — nạp 1-Click tại tab **Nhập File & Quét Trùng**.
-- **Hệ Sinh Thái Tool & Cầu Nối Liên Ứng Dụng (`arms-platform` ↔ `mmo-automation-suite`)**:
-  - **Unified Python CLI (`apps/shopee-checker/arms_cli.py`)**: Điều phối 1 lệnh cho toàn bộ `status`, `shopee-sync` (Proxy Pool + Order Scanner), `mail-harvest` (`#iShowSkip` + `"Use your password"` + Progressive Seed OTP), `mail-health` (OAuth2 rotation + `--bridge-otp` sang `TikTokTool.otps`), `cookie-keepalive` (nuôi Cookie không kích hoạt IVS), `tiktok-check`.
-  - **REST API V2.5 (`apps/api`)**: `GET /api/accounts/ecosystem/overview`, `GET /api/accounts/mail-vault/pending`, `POST /api/accounts/mail-vault/report-token`, `POST /api/accounts/exchange/fulfill-order` (Atomic Auto-Fulfillment chống bán trùng tuyệt đối).
+- **Hệ Sinh Thái Tool & Cầu Nối Liên Ứng Dụng (`arms-platform` v4.0 ↔ `mmo-automation-suite`)**:
+  - **Unified Python CLI (`apps/shopee-checker/arms_cli.py`)**: Điều phối 1 lệnh cho toàn bộ `status`, `shopee-sync` (Proxy Pool + Order Scanner), `mail-harvest` (`#iShowSkip` + `"Use your password"` + Progressive Seed OTP), `mail-health` (OAuth2 rotation + `--bridge-otp` sang `TikTokTool.otps`), `ivs-unlock` (Graph API lọc chuẩn `shp.ee/dlink`, chống link CSKH `help.shopee.vn` & mã bưu điện `700000`), `cookie-keepalive` (chỉ ping cookie auth thực `SPC_EC`/`SPC_ST`, bảo vệ nick `LIVE` chỉ có `SPC_F`), `tiktok-check` (TikTok oEmbed API chống SlardarWAF đạt 49/50 LIVE trong 3 giây).
+  - **REST API V4.0 (`apps/api`)**: Ecosystem Overview, Mail Vault, Atomic Exchange Auto-Fulfillment (`E19`), Boxphone Farm Health Alert & Atomic Provisioning (`E15`), Vendor Cost & Real-Time Net Margin PnL (`E16`), KMS Envelope Security Status (`E20`).
+  - **Frontend Modular (`apps/web`, `E18`)**: `page.tsx` rút gọn từ **1.537 ➔ 333 dòng (-78.3%)** với 6 module độc lập, kiểm thử trực tiếp trên Chrome qua đủ 7 tab đạt **0 lỗi console / 0 lỗi HTTP**.
+  - **KMS Envelope & Auto-Backup (`E20`)**: Multi-Key Ring AES-256-GCM v2 (tương thích ngược V1, đồng bộ Node ↔ Python, xoay khóa `rotateKey` & `rewrapEnvelope` không lộ bản rõ) + Automated Daily Backup 03:30 AM `.json.gz`.
   - **Google Sheets Integration (`apps-script/Code.gs` v2.5.0)**: Đồng bộ đa nền tảng, tra cứu hàng loạt chuẩn, xem thống kê 4 nền tảng realtime.
 
 ### Bước 4: Quy ước Tuyệt đối Không Làm Bẩn Thư Mục Gốc
@@ -114,9 +116,9 @@ Toàn bộ 32 hạng mục kỹ thuật chi tiết được liệt kê đầy đ
 
 ```mermaid
 flowchart LR
-    P1["Giai đoạn 1: V2.0 Foundation\n(ĐÃ HOÀN TẤT)\nMedallion RAW->CORE\n136 File TXT Importer\nMulti-thread Checker V2"] --> P2["Giai đoạn 2: V2.5 Anti-Bot & Mail\n(ƯU TIÊN TIẾP THEO)\nRotating Proxy Pool\nAuto-IVS Mail OTP Unlocker\nCookie Keep-Alive Cron"]
-    P2 --> P3["Giai đoạn 3: V3.0 Farm & PnL Exchange\n(TRUNG HẠN)\nBoxphone Auto-Provisioning\nVendor Cost & Net Margin PnL\nTikTok & Mail Live Checker"]
-    P3 --> P4["Giai đoạn 4: V4.0 Commercial Exchange\n(DÀI HẠN)\nAuto-Fulfillment Shop Webhook\nEnvelope Encryption KMS\nHigh-Availability ReplicaSet"]
+    P1["Giai đoạn 1: V2.0 Foundation\n(ĐÃ HOÀN TẤT)\nMedallion RAW->CORE\n136 File TXT Importer\nMulti-thread Checker V2"] --> P2["Giai đoạn 2: V2.5 Ecosystem\n(ĐÃ HOÀN TẤT)\nRotating Proxy Pool\nAuto-IVS & OAuth2 Vault\nCookie Keep-Alive & TikTok"]
+    P2 --> P3["Giai đoạn 3: V3.0 Farm & PnL\n(ĐÃ HOÀN TẤT)\nBoxphone Auto-Provisioning\nVendor Cost & Net Margin PnL\nModular Web UI 333 lines"]
+    P3 --> P4["Giai đoạn 4: V4.0 Exchange\n(ĐÃ HOÀN TẤT)\nAtomic Auto-Fulfillment API\nKMS Envelope Encryption v2\nAuto-Backup Cron 03:30"]
 ```
 
 ### Giai đoạn 1 — `V2.0 Foundation & Medallion DWH` *(Trạng thái: ĐÃ HOÀN TẤT 100%)*
@@ -132,17 +134,16 @@ flowchart LR
    - Hợp nhất kỹ thuật `#iShowSkip`, chuyển `"Use your password"`, chống ô `#i0118` giả, lọc OTP theo `message_id` + `received_after`, giải mã `email_password_enc` bằng `ArmsCrypto` AES-256-GCM và API `GET/POST /api/accounts/mail-vault/*`.
 3. **Cookie Keep-Alive (`cookie_keepalive.py`, `ARMS-E12`), Order Scanner (`ARMS-E13`), Mail Health & OTP Bridge (`mail_health_checker.py`, `ARMS-E14`), TikTok Checker (`tiktok_health_checker.py`, `ARMS-E17`), Atomic Exchange Auto-Fulfillment (`POST /api/accounts/exchange/fulfill-order`, `ARMS-E19`) & Unified CLI (`arms_cli.py`)**.
 
-### Giai đoạn 3 — `V3.0 Boxphone Farm Orchestration & Vendor PnL Clearing` *(Trạng thái: TRUNG HẠN)*
-1. **Boxphone Farm Auto-Provisioning API**:
-   - Đấu nối thật cho tab `Farm Matrix`: API cho phép các máy Boxphone (`p2k1`... `p2k20`) tự động xin cấp bù tài khoản `LIVE` khi nick cũ trên máy bị khóa, đồng thời thu hồi và cảnh báo các `machine_id` có tỷ lệ `BANNED` bất thường (> 30%).
-2. **Hệ thống Hạch toán Giá vốn & Đối soát Nguồn Cung (Vendor Settlement & PnL)**:
-   - Mỗi lô nạp (`ScanBatch`) ghi nhận `vendor_name`, `unit_cost_price`, `warranty_hours` (thời hạn bảo hành: 24h/48h).
-   - Tự động tính toán: **Số lượng mua** vs **Số lượng `LIVE`** vs **Số lượng `ERROR_CLAIM` cần đòi tiền hoàn** vs **Doanh thu bán ra (`SOLD`)** → Lợi nhuận ròng thực tế theo từng nguồn cung cấp nick.
-3. **Mở rộng Checker Đa nền tảng (TikTok & Mail Health Checker)**:
-   - Bổ sung Worker kiểm tra trạng thái sống/chết của tài khoản TikTok (qua `ttwid` / `odin_tt` / public profile check) và kiểm tra sống/chết của 7.414 hòm Mail trong kho.
+### Giai đoạn 3 — `V3.0 Boxphone Farm Orchestration, Vendor PnL & Modular Frontend` *(Trạng thái: ĐÃ HOÀN TẤT 100%)*
+1. **Boxphone Farm Auto-Provisioning & Health Matrix (`ARMS-E15`)**:
+   - `GET /api/accounts/farm/machines` tính `banned_rate` & cảnh báo `health_alert` (`HEALTHY` / `WARNING` / `CRITICAL >= 30%`) + `POST /api/accounts/farm/provision` cấp phát nguyên tử (`findOneAndUpdate`) nick `AVAILABLE` vào từng `machine_id`.
+2. **Hệ thống Hạch toán Giá vốn & Đối soát Nguồn Cung (`ARMS-E16`)**:
+   - Bổ sung `vendor_name`, `cost_price`, `warranty_hours` vào Schema `Account` & `ScanBatch`; xây dựng `POST /api/accounts/pnl/assign-cost`, `GET /api/accounts/pnl/vendors` và bảng **Vendor PnL** thời gian thực ngay trên `DashboardOverview`.
+3. **Modular hóa Frontend (`ARMS-E18`)**:
+   - Tách `apps/web/src/app/page.tsx` từ **1.537 ➔ 333 dòng** thành 6 module độc lập (`LoginView`, `AccountsWorkspaceView`, `ImportWorkspaceView`, `LookupWorkspaceView`, `BackupsWorkspaceView`, `AppModals`).
 
-### Giai đoạn 4 — `V4.0 Commercial Digital Exchange & High-Availability` *(Trạng thái: DÀI HẠN)*
-1. **Cổng Bán Hàng Tự Động (Auto-Fulfillment API & Webhook cho Web Shop / Telegram Bot)**:
-   - Cho phép khách sỉ hoặc Web Shop gọi `POST /api/v2/exchange/order` kèm `x-arms-service-key`: hệ thống tự động rút đúng số lượng nick `AVAILABLE` + `LIVE` theo điều kiện (ví dụ: `platform=SHOPEE`, `min_coins=1000`, `has_cookie=true`), thực hiện khóa Atomic Transaction sang `SOLD` và trả tài khoản về trong < 200ms (giống cơ chế khớp lệnh tự động tại Sở Giao Dịch).
-2. **Envelope Encryption (KMS / Master Key Rotation)**:
-   - Tách Data Encryption Key (DEK) theo từng lô và mã hóa DEK bằng Key Encryption Key (KEK), cho phép xoay khóa bảo mật định kỳ mà không cần giải mã lại 100.000 bản ghi cùng lúc.
+### Giai đoạn 4 — `V4.0 Commercial Digital Exchange & Zero-Trust KMS` *(Trạng thái: ĐÃ HOÀN TẤT 100%)*
+1. **Cổng Bán Hàng Tự Động (`ARMS-E19`)**:
+   - `POST /api/accounts/exchange/fulfill-order` rút nguyên tử `AVAILABLE` ➔ `SOLD` qua `findOneAndUpdate`, kiểm chứng khớp lệnh đồng thời **0 bán trùng** (TC-06 HTTP E2E PASS).
+2. **Envelope Encryption KMS Multi-Key Ring & Auto-Backup (`ARMS-E20`)**:
+   - Triển khai định dạng `v2:{keyId}:{wrappedDek}:{dIv}:{dTag}:{ct}` trong `@arms/shared` (`encryptEnvelope`, `rotateKey`, `rewrapEnvelope`, `getKeyStatus`) và đồng bộ 100% giải mã sang Python `ArmsCrypto`; bổ sung `GET /api/backup/security-status` và lịch sao lưu tự động `.json.gz` lúc 03:30 sáng hàng ngày (`apps/worker`).

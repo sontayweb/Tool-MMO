@@ -123,7 +123,7 @@ def run_health_check(quick: bool = False) -> Dict[str, Any]:
     oauth_ref_dir = ROOT_DIR / "Outlook-Oauth-GetToken-main"
 
     report = {
-        "ecosystem_version": "2.5.0",
+        "ecosystem_version": "4.0.0",
         "overall_healthy": bool(root_ok and env_aligned and mongo_info.get("ok") and redis_ok and mongo_info.get("available_dead_mismatch", 1) == 0),
         "governance": {
             "root_8_files_ok": root_ok,

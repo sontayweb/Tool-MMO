@@ -83,17 +83,51 @@ def parse_tiktok_profile_html(html_text: str) -> Dict[str, Any]:
 
 
 def check_tiktok_profile(username: str, proxy: Optional[str] = None, timeout: int = 12) -> Dict[str, Any]:
+    """
+    Kiểm tra trạng thái tài khoản TikTok đa tầng chống SlardarWAF:
+      - Tầng 1 (Ưu tiên): TikTok Official oEmbed API (`https://www.tiktok.com/oembed?url=https://www.tiktok.com/@{user}`)
+        -> 200 + `author_name` = LIVE (không dính SlardarWAF / Captcha, ~0.2s/nick)
+        -> 400 / 404 = DEAD (không tồn tại hoặc đã bị ban)
+      - Tầng 2 (Fallback nếu oEmbed bị 429/5xx): Tải HTML profile & bóc `__UNIVERSAL_DATA_FOR_REHYDRATION__`.
+    """
     clean_user = (username or "").strip().lstrip("@")
     if not clean_user:
         return {"status": "DEAD", "status_code": 10202, "error": "empty_username"}
 
+    proxies = {"http": proxy, "https": proxy} if proxy else None
+    oembed_url = f"https://www.tiktok.com/oembed?url=https://www.tiktok.com/@{clean_user}"
+    try:
+        r_oe = cffi_requests.get(oembed_url, proxies=proxies, impersonate="chrome120", timeout=timeout)
+        if r_oe.status_code == 200:
+            try:
+                data = r_oe.json()
+                if data.get("author_name") or data.get("author_url"):
+                    return {
+                        "status": "LIVE",
+                        "status_code": 0,
+                        "nickname": data.get("author_name") or clean_user,
+                        "author_url": data.get("author_url") or f"https://www.tiktok.com/@{clean_user}",
+                        "followers": 0,
+                        "following": 0,
+                        "videos": 0,
+                        "source": "oembed",
+                    }
+            except Exception:
+                pass
+        elif r_oe.status_code in (400, 404):
+            return {"status": "DEAD", "status_code": r_oe.status_code, "error": f"oembed_http_{r_oe.status_code}"}
+        elif r_oe.status_code == 429:
+            return {"status": "SOFT_DEAD", "status_code": 429, "error": "oembed_rate_limit_429"}
+    except Exception as e:
+        logger.debug(f"[TikTokChecker] oEmbed fallback for {clean_user}: {e}")
+
+    # Tầng 2 Fallback: HTML Rehydration
     url = f"https://www.tiktok.com/@{clean_user}"
     headers = {
         "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
         "accept-language": "vi-VN,vi;q=0.9,en-US;q=0.8",
         "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
     }
-    proxies = {"http": proxy, "https": proxy} if proxy else None
     try:
         resp = cffi_requests.get(url, headers=headers, proxies=proxies, impersonate="chrome120", timeout=timeout)
         if resp.status_code == 404:

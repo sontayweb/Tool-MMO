@@ -18,6 +18,7 @@ from unittest.mock import patch
 
 from checker_engine.arms_config import parse_mongo_db_name
 from checker_engine.crypto_utils import ArmsCrypto
+from checker_engine.ivs_unlocker import IvsUnlocker
 from checker_engine.oauth2_mail_client import (
     OAuth2MailClient,
     extract_all_links,
@@ -47,6 +48,15 @@ def test_arms_crypto_wire_format_and_roundtrip():
     assert crypto.decrypt(enc) == secret
     assert crypto.safe_decrypt("not_valid_cipher") == ""
     assert crypto.safe_decrypt(None) == ""
+
+    # V2 Envelope KMS wire format + Multi-Key Ring compatibility (ARMS-E20)
+    key2_b64 = base64.b64encode(os.urandom(32)).decode("ascii")
+    ring_crypto = ArmsCrypto(key_ring_env=f"k1={key_b64},k2={key2_b64}", active_key_id="k2")
+    env_v2 = ring_crypto.encrypt_envelope(secret)
+    assert env_v2.startswith("v2:k2:")
+    assert len(env_v2.split(":")) == 6
+    assert ring_crypto.decrypt(env_v2) == secret
+    assert ring_crypto.decrypt(enc) == secret  # Still decrypts V1 k1 cipher seamlessly!
 
 
 def test_parse_mongo_db_name():
@@ -163,7 +173,14 @@ def test_cookie_keepalive_parser_and_guard():
 
     bad = ping_shopee_cookie({})
     assert bad["alive"] is False
-    assert bad["expired"] is True
+    assert bad["expired"] is False
+    assert bad["no_auth_cookie"] is True
+
+    # SPC_F-only device cookie MUST NOT be treated as expired (prevents false SOFT_DEAD demotion!)
+    only_spcf = ping_shopee_cookie({"SPC_F": "abcdef123456"})
+    assert only_spcf["alive"] is False
+    assert only_spcf["expired"] is False
+    assert only_spcf["no_auth_cookie"] is True
 
 
 def test_tiktok_profile_html_parser():
@@ -202,3 +219,58 @@ def test_shopee_sync_worker_accepts_proxy_and_scan_orders():
         assert w.scan_orders is True
     finally:
         os.unlink(tmp_path)
+
+
+def test_ivs_unlocker_detects_expired_vs_valid_link():
+    class FakeResp:
+        def __init__(self, status_code, url, text, cookies=None):
+            self.status_code = status_code
+            self.url = url
+            self.text = text
+            self.cookies = cookies or {}
+
+    class FakeClient:
+        def __init__(self, resp):
+            self._resp = resp
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def get(self, _url):
+            return self._resp
+
+    unlocker = IvsUnlocker()
+    with patch("checker_engine.ivs_unlocker.httpx.Client", return_value=FakeClient(
+        FakeResp(200, "https://shopee.vn/verify/done", "<html>Xác minh thành công</html>", {"SPC_ST": "st_ok"})
+    )):
+        ok, detail, cookies = unlocker.activate_shopee_verification_link("https://vn.shp.ee/dlink/test1")
+        assert ok is True
+        assert "shopee.vn/verify/done" in detail
+        assert cookies.get("SPC_ST") == "st_ok"
+
+    with patch("checker_engine.ivs_unlocker.httpx.Client", return_value=FakeClient(
+        FakeResp(200, "https://shopee.vn/buyer/login?next=1", "<html>Liên kết đã hết hạn</html>")
+    )):
+        ok2, detail2, _ = unlocker.activate_shopee_verification_link("https://vn.shp.ee/dlink/old")
+        assert ok2 is False
+        assert detail2 == "LINK_EXPIRED"
+
+    # Shopee Help Center link must NEVER be counted as a verified unlock
+    with patch("checker_engine.ivs_unlocker.httpx.Client", return_value=FakeClient(
+        FakeResp(200, "https://help.shopee.vn/portal/4?smtt=9", "<html>Trung tâm trợ giúp</html>")
+    )):
+        ok3, detail3, _ = unlocker.activate_shopee_verification_link("https://shopee.vn/universal-link?redir=help")
+        assert ok3 is False
+        assert detail3 == "NOT_VERIFY_LINK"
+
+
+def test_mail_client_ignores_postal_700000_and_help_shopee_links():
+    footer_html = (
+        '<p>Liên hệ bộ phận CSKH <a href="https://shopee.vn/universal-link?redir=https%3A%2F%2Fhelp.shopee.vn%2Fportal">tại đây</a>.</p>'
+        '<p>Địa chỉ: Quận 1, TP.HCM 700000, Việt Nam</p>'
+    )
+    assert extract_shopee_verify_link(footer_html) is None
+    assert extract_otp_from_text(footer_html) is None

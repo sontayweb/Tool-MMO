@@ -23,11 +23,16 @@ config/credentials/*.json
 archive/
 Outlook-Oauth-GetToken-main/
 docs/outlook_flow_trace.json
-uploads/
-exports/
-backup/
-backups/
-data/
+/uploads/
+/exports/
+/backup/
+/backups/
+/data/
+apps/api/uploads/
+apps/api/exports/
+apps/api/backups/
+apps/shopee-checker/data/
+apps/shopee-checker/logs/
 
 # Logs & Temp
 logs/

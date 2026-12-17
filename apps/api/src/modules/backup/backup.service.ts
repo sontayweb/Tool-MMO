@@ -4,13 +4,14 @@ import { Model } from 'mongoose';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as zlib from 'zlib';
-import { IAccount, IScanBatch, IAuditLog } from '@arms/shared';
+import { IAccount, IScanBatch, IAuditLog, CryptoService } from '@arms/shared';
 import { AuditService } from '../audit/audit.service.js';
 
 @Injectable()
 export class BackupService {
   private readonly logger = new Logger(BackupService.name);
   private readonly backupDir = (() => {
+    if (process.env.BACKUP_DIR) return path.resolve(process.env.BACKUP_DIR);
     const cwd = process.cwd();
     const projectRoot = cwd.includes('apps') ? path.resolve(cwd, '../..') : cwd;
     return path.resolve(projectRoot, 'data/backups');
@@ -20,7 +21,8 @@ export class BackupService {
     @InjectModel('Account') private readonly accountModel: Model<IAccount>,
     @InjectModel('ScanBatch') private readonly batchModel: Model<IScanBatch>,
     @InjectModel('AuditLog') private readonly auditModel: Model<IAuditLog>,
-    private readonly auditService: AuditService
+    private readonly auditService: AuditService,
+    private readonly cryptoService: CryptoService
   ) {
     if (!fs.existsSync(this.backupDir)) {
       fs.mkdirSync(this.backupDir, { recursive: true });
@@ -113,6 +115,23 @@ export class BackupService {
     return {
       backups,
       total: backups.length
+    };
+  }
+
+  /**
+   * Trạng thái bảo mật KMS Envelope Encryption & Sao lưu định kỳ (ARMS-E20)
+   */
+  async getSecurityAndBackupStatus() {
+    const list = await this.listBackups();
+    return {
+      kms: this.cryptoService.getKeyStatus(),
+      backup: {
+        directory: this.backupDir,
+        total_snapshots: list.total,
+        latest_snapshot: list.backups[0] || null,
+        retention_days: 14,
+        automated_daily_schedule: '0 3 * * *'
+      }
     };
   }
 

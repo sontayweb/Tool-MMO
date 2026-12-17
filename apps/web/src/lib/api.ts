@@ -509,6 +509,44 @@ export const api = {
     return request('/accounts/ecosystem/overview');
   },
 
+  async getVendorPnL(platform?: string, limit = 15) {
+    const q = new URLSearchParams();
+    if (platform && platform !== 'ALL') q.set('platform', platform);
+    q.set('limit', String(limit));
+    return request(`/accounts/pnl/vendors?${q.toString()}`);
+  },
+
+  async assignVendorCost(payload: {
+    source_file?: string;
+    batch_id?: string;
+    vendor_name: string;
+    unit_cost_price: number;
+    warranty_hours?: number;
+    platform?: string;
+  }) {
+    return request('/accounts/pnl/assign-cost', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async provisionFarmMachine(payload: {
+    machine_id: string;
+    quantity: number;
+    platform?: string;
+    only_live?: boolean;
+    has_cookie?: boolean;
+  }) {
+    return request('/accounts/farm/provision', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async getBackupSecurityStatus() {
+    return request('/backup/security-status');
+  },
+
   async getMailVaultPending(target: 'ivs_pending' | 'ivs_with_token' | 'all_hotmails' = 'ivs_pending', limit = 20) {
     return request(`/accounts/mail-vault/pending?target=${encodeURIComponent(target)}&limit=${limit}`);
   },

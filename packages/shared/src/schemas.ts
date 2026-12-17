@@ -41,6 +41,9 @@ export interface IAccount extends Document {
     source_tab_label?: string;
     managed_by?: string;
     team?: string;
+    vendor_name?: string;
+    cost_price?: number;
+    warranty_hours?: number;
     notes?: string;
     batch_id?: Types.ObjectId;
     first_scan_at: Date;
@@ -133,6 +136,9 @@ export const AccountSchema = new Schema<IAccount>(
       source_tab_label: String,
       managed_by: String,
       team: { type: String, default: "ALL", index: true },
+      vendor_name: { type: String, index: true },
+      cost_price: { type: Number, default: 0 },
+      warranty_hours: { type: Number, default: 24 },
       notes: String,
       batch_id: { type: Schema.Types.ObjectId, ref: 'ScanBatch' },
       first_scan_at: { type: Date, default: Date.now },
@@ -249,6 +255,10 @@ export interface IScanBatch extends Document {
   error_rows: number;
   row_errors: IScanBatchRowError[];
   managed_by?: string;
+  vendor_name?: string;
+  unit_cost_price?: number;
+  warranty_hours?: number;
+  total_cost?: number;
   callback_url?: string;
   spreadsheet_id?: string;
   started_at: Date;
@@ -293,6 +303,10 @@ export const ScanBatchSchema = new Schema<IScanBatch>(
     error_rows: { type: Number, default: 0 },
     row_errors: [ScanBatchRowErrorSchema],
     managed_by: String,
+    vendor_name: { type: String, index: true },
+    unit_cost_price: { type: Number, default: 0 },
+    warranty_hours: { type: Number, default: 24 },
+    total_cost: { type: Number, default: 0 },
     callback_url: String,
     spreadsheet_id: String,
     started_at: { type: Date, default: Date.now },

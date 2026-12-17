@@ -29,6 +29,7 @@ interface DashboardOverviewProps {
   stats: any;
   analytics: any;
   ecosystem?: any;
+  vendorPnL?: any;
   onNavigateTab: (tab: TabType) => void;
   timeSeriesData?: any[];
 }
@@ -37,6 +38,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   stats,
   analytics,
   ecosystem,
+  vendorPnL,
   onNavigateTab,
   timeSeriesData,
 }) => {
@@ -125,7 +127,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
               </div>
               <div>
                 <div className="text-xs font-bold text-title flex items-center gap-2">
-                  <span>Hệ Sinh Thái ARMS V{ecosystem.ecosystem_version || '2.5.0'}</span>
+                  <span>Hệ Sinh Thái ARMS V{ecosystem.ecosystem_version || '4.0.0'}</span>
                   <span className="px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-400 font-mono text-[10px] border border-emerald-500/25">
                     DB: {ecosystem.database || 'arms_v2'} · {corruptedCount === 0 ? '0 lỗi toàn vẹn' : `${corruptedCount} lỗi`}
                   </span>
@@ -426,6 +428,62 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Vendor / Source Settlement & Real-Time Net Margin PnL (ARMS-E16) */}
+      {vendorPnL?.vendors?.length > 0 && (
+        <div className="app-card rounded-2xl p-5 space-y-4 border border-[var(--border-subtle)]">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="font-bold text-sm text-title flex items-center gap-2">
+              <TrendingUp className="w-4 h-4 text-emerald-400" />
+              <span>Đối Soát Nguồn Cung &amp; Sổ Cái PnL (Top 6 Nguồn Lớn Nhất)</span>
+            </h3>
+            <div className="flex items-center gap-3 text-[11px] font-mono">
+              <span className="text-desc">
+                Tổng vốn: <strong className="text-title">{(vendorPnL.totals?.total_cost || 0).toLocaleString('vi-VN')}đ</strong>
+              </span>
+              <span className="text-desc">
+                Doanh thu: <strong className="text-emerald-400">{(vendorPnL.totals?.total_revenue || 0).toLocaleString('vi-VN')}đ</strong>
+              </span>
+              <span className="text-desc">
+                Biên ròng: <strong className="text-cyan-400">{(vendorPnL.totals?.total_net_margin || 0).toLocaleString('vi-VN')}đ</strong>
+              </span>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs text-left">
+              <thead>
+                <tr className="border-b border-[var(--border-subtle)] text-[11px] text-desc uppercase">
+                  <th className="py-2 pr-3">Nguồn / Nhà Cung Cấp</th>
+                  <th className="py-2 px-2 text-right">Tổng TK</th>
+                  <th className="py-2 px-2 text-right">LIVE</th>
+                  <th className="py-2 px-2 text-right">IVS</th>
+                  <th className="py-2 px-2 text-right">Lỗi / Claim</th>
+                  <th className="py-2 pl-2 text-right">Biên Ròng (PnL)</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--border-subtle)] font-mono">
+                {vendorPnL.vendors.slice(0, 6).map((v: any, idx: number) => (
+                  <tr key={idx} className="hover:bg-white/[0.02]">
+                    <td className="py-2 pr-3 font-sans font-semibold text-title max-w-[240px] truncate" title={v.vendor_name}>
+                      {v.vendor_name}
+                    </td>
+                    <td className="py-2 px-2 text-right text-title">{v.total_accounts.toLocaleString('vi-VN')}</td>
+                    <td className="py-2 px-2 text-right text-emerald-400">
+                      {v.live_count.toLocaleString('vi-VN')} ({v.live_rate}%)
+                    </td>
+                    <td className="py-2 px-2 text-right text-amber-400">{v.ivs_count.toLocaleString('vi-VN')}</td>
+                    <td className="py-2 px-2 text-right text-rose-400">{v.error_claimable_count.toLocaleString('vi-VN')}</td>
+                    <td className={`py-2 pl-2 text-right font-bold ${v.net_margin >= 0 ? 'text-cyan-400' : 'text-rose-400'}`}>
+                      {v.net_margin.toLocaleString('vi-VN')}đ
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       {/* Top Buyers Leaderboard */}
       {topBuyers.length > 0 && (

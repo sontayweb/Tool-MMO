@@ -39,11 +39,14 @@ _OTP_PATTERNS = [
     r'(?:m[aã]\s*[:：\-]\s*)(\d{6})',
     r'(?:code\s*[:：\-]\s*)(\d{6})',
     r'(?:m[aã] x[aá]c (?:minh|nh[aậ]n)\s*[:：]?\s*)(\d{6})',
-    r'(?:security code\s*[:：]?\s*)(\d{6})',
-    r'(?:verification code\s*[:：]?\s*)(\d{6})',
-    r'(?:otp\s*[:：\-]?\s*)(\d{6})',
+    r'(?:security code(?:\s+is)?\s*[:：\-]?\s*)(\d{6})',
+    r'(?:verification code(?:\s+is)?\s*[:：\-]?\s*)(\d{6})',
+    r'(?:otp(?:\s+is)?\s*[:：\-]?\s*)(\d{6})',
     r'\b(\d{6})\b',
 ]
+
+
+_IGNORED_FALLBACK_OTPS = {"700000", "100000", "550000", "800000", "000000"}
 
 
 def extract_otp_from_text(text: str) -> Optional[str]:
@@ -54,10 +57,13 @@ def extract_otp_from_text(text: str) -> Optional[str]:
     plain = re.sub(r'<[^>]+>', ' ', plain)
     plain = re.sub(r'#[0-9a-fA-F]{6}\b', ' ', plain)
     plain = html_lib.unescape(plain)
-    for pattern in _OTP_PATTERNS:
-        match = re.search(pattern, plain, re.IGNORECASE)
-        if match:
-            return match.group(1)
+    for idx, pattern in enumerate(_OTP_PATTERNS):
+        for match in re.finditer(pattern, plain, re.IGNORECASE):
+            cand = match.group(1)
+            # Với pattern fallback \b(\d{6})\b, bỏ qua mã bưu điện VN (700000 TP.HCM, 100000 HN) & số giả
+            if idx == len(_OTP_PATTERNS) - 1 and cand in _IGNORED_FALLBACK_OTPS:
+                continue
+            return cand
     return None
 
 
@@ -82,28 +88,49 @@ def extract_all_links(text_or_html: str) -> List[str]:
     return links
 
 
+_SHOPEE_NON_VERIFY_TOKENS = (
+    "help.shopee",
+    "universal-link",
+    "/portal",
+    "privacy",
+    "terms",
+    "policy",
+    "unsubscribe",
+    "cs.shopee",
+)
+_SHOPEE_VERIFY_TOKENS = (
+    "shp.ee/dlink",
+    "shopee.vn/dlink",
+    "shopee.vn/verify",
+    "shopee.vn/account/verify",
+    "shopee.vn/account/email",
+    "dlink/verify",
+)
+
+
 def extract_shopee_verify_link(text_or_html: str) -> Optional[str]:
-    """Bóc tách link xác minh Shopee dlink / verify từ text hoặc thẻ `<a href>`."""
+    """Bóc tách CHÍNH XÁC link xác minh Shopee dlink / verify (loại bỏ triệt để link CSKH help.shopee.vn)."""
     if not text_or_html:
         return None
 
-    # Ưu tiên thẻ <a> có nhãn "TẠI ĐÂY" / "here" dẫn tới shopee/shp.ee
-    for href, label in re.findall(
+    def _is_valid_verify_url(url: str) -> bool:
+        low = url.lower()
+        if any(bad in low for bad in _SHOPEE_NON_VERIFY_TOKENS):
+            return False
+        return any(tok in low for tok in _SHOPEE_VERIFY_TOKENS)
+
+    # Ưu tiên thẻ <a> dẫn đúng tới domain xác minh Shopee (KHÔNG bắt link CSKH "tại đây" -> help.shopee.vn!)
+    for href, _label in re.findall(
         r'<a[^>]+href\s*=\s*["\'](https?://[^"\']+)["\'][^>]*>([\s\S]*?)</a>',
         text_or_html,
         flags=re.IGNORECASE,
     ):
         clean_u = html_lib.unescape(href).strip().rstrip('.,;)]}>')
-        low_u = clean_u.lower()
-        low_lbl = re.sub(r'<[^>]+>', '', label or '').strip().lower()
-        if any(tok in low_u for tok in ("shp.ee/dlink", "shopee.vn/dlink", "shopee.vn/verify", "shopee.vn/account/")):
-            return clean_u
-        if any(lbl in low_lbl for lbl in ("tại đây", "tai day", "click here", "verify")) and ("shopee" in low_u or "shp.ee" in low_u):
+        if _is_valid_verify_url(clean_u):
             return clean_u
 
     for clean_u in extract_all_links(text_or_html):
-        clean_lower = clean_u.lower()
-        if any(tok in clean_lower for tok in ("shp.ee/dlink", "shopee.vn/dlink", "shopee.vn/verify", "shopee.vn/account/verify")):
+        if _is_valid_verify_url(clean_u):
             return clean_u
     return None
 
