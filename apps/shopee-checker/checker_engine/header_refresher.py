@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 from typing import Dict, Optional, Any
 from playwright.async_api import async_playwright, Request
+from checker_engine.browser_launcher import launch_chromium_async
 from checker_engine.config import HEADER_POOL_PATH
 from checker_engine.logger import get_logger
 
@@ -30,7 +31,8 @@ class HeaderRefresher:
 
         try:
             async with async_playwright() as p:
-                browser = await p.chromium.launch(
+                browser = await launch_chromium_async(
+                    p,
                     headless=True,
                     args=["--no-sandbox", "--disable-dev-shm-usage", "--disable-blink-features=AutomationControlled"]
                 )

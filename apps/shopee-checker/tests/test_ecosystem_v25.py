@@ -274,3 +274,56 @@ def test_mail_client_ignores_postal_700000_and_help_shopee_links():
     )
     assert extract_shopee_verify_link(footer_html) is None
     assert extract_otp_from_text(footer_html) is None
+
+
+def test_browser_launcher_falls_back_to_chrome_and_edge():
+    import asyncio
+    from checker_engine.browser_launcher import (
+        launch_chromium_async,
+        launch_chromium_sync,
+        reset_cached_channel,
+    )
+
+    reset_cached_channel()
+    calls = []
+
+    class FakeChromiumSync:
+        def launch(self, **kwargs):
+            ch = kwargs.get("channel")
+            calls.append(ch)
+            if ch != "msedge":
+                raise RuntimeError(f"missing {ch}")
+            return {"launched_channel": ch}
+
+    class FakePwSync:
+        chromium = FakeChromiumSync()
+
+    b1 = launch_chromium_sync(FakePwSync(), headless=True)
+    assert b1 == {"launched_channel": "msedge"}
+    assert calls == [None, "chrome", "msedge"]
+
+    # Second launch must use cached 'msedge' immediately without retrying None/chrome
+    calls.clear()
+    b2 = launch_chromium_sync(FakePwSync(), headless=True)
+    assert b2 == {"launched_channel": "msedge"}
+    assert calls == ["msedge"]
+
+    # Async fallback test -> 'chrome'
+    reset_cached_channel()
+    async_calls = []
+
+    class FakeChromiumAsync:
+        async def launch(self, **kwargs):
+            ch = kwargs.get("channel")
+            async_calls.append(ch)
+            if ch != "chrome":
+                raise RuntimeError("not installed")
+            return {"launched_async": ch}
+
+    class FakePwAsync:
+        chromium = FakeChromiumAsync()
+
+    b3 = asyncio.run(launch_chromium_async(FakePwAsync(), headless=True))
+    assert b3 == {"launched_async": "chrome"}
+    assert async_calls == [None, "chrome"]
+    reset_cached_channel()
