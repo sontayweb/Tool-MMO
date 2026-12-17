@@ -92,7 +92,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const ingressNavItems = [
     {
       id: 'ingress' as TabType,
-      label: 'Kéo Data Google Drive',
+      label: 'Kéo Data Drive',
       icon: Cloud,
       badge: 'DRIVE',
       badgeColor: 'bg-blue-500/20 text-blue-400 border border-blue-500/30',
@@ -225,29 +225,29 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <div
           style={{ borderColor: 'var(--sidebar-border)' }}
           className={`border-b flex items-center ${
-            isCollapsed ? 'p-2 flex-col justify-center gap-2' : 'p-4 justify-between'
+            isCollapsed ? 'p-2 flex-col justify-center gap-2' : 'px-3 py-3.5 justify-between gap-1.5'
           }`}
         >
-          <div className="flex items-center gap-3 overflow-hidden">
+          <div className="flex items-center gap-2.5 min-w-0 flex-1">
             <button
               onClick={() => setIsCollapsed(!isCollapsed)}
               title={isCollapsed ? 'Mở rộng menu' : undefined}
-              className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-purple-600 via-indigo-600 to-cyan-500 p-0.5 shadow-md shadow-purple-950/20 shrink-0 hover:scale-105 transition-transform"
+              className="w-9 h-9 rounded-xl bg-gradient-to-tr from-purple-600 via-indigo-600 to-cyan-500 p-0.5 shadow-md shadow-purple-950/20 shrink-0 hover:scale-105 transition-transform"
             >
-              <div className="w-full h-full bg-slate-950 rounded-[14px] flex items-center justify-center">
-                <Sparkles className="w-5 h-5 text-purple-400" />
+              <div className="w-full h-full bg-slate-950 rounded-[10px] flex items-center justify-center">
+                <Sparkles className="w-4 h-4 text-purple-400" />
               </div>
             </button>
 
             {!isCollapsed && (
-              <div className="min-w-0">
-                <div className="font-extrabold text-sm tracking-tight text-[var(--sidebar-text)] flex items-center gap-1.5 truncate">
-                  <span>ARMS Enterprise</span>
-                  <span className="text-[10px] px-1.5 py-0.2 rounded bg-purple-500/20 text-purple-600 dark:text-purple-400 border border-purple-500/30 font-mono font-bold">
-                    v2.0
+              <div className="min-w-0 flex-1">
+                <div className="font-extrabold text-[13px] tracking-tight text-[var(--sidebar-text)] flex items-center gap-1.5">
+                  <span className="truncate">ARMS</span>
+                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-600 dark:text-purple-300 border border-purple-500/30 font-mono font-bold shrink-0">
+                    v4.0
                   </span>
                 </div>
-                <div className="text-[11px] text-[var(--sidebar-text-desc)] truncate">Account Resource & Live-Check DWH</div>
+                <div className="text-[10px] text-[var(--sidebar-text-desc)] truncate">Enterprise Account DWH</div>
               </div>
             )}
           </div>
@@ -255,7 +255,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           {/* Desktop Collapse Toggle */}
           <button
             onClick={() => setIsCollapsed(!isCollapsed)}
-            className="hidden md:flex p-1.5 rounded-xl hover:bg-[var(--sidebar-hover)] text-[var(--sidebar-text-desc)] hover:text-[var(--sidebar-text)] transition-all"
+            className="hidden md:flex p-1.5 rounded-xl shrink-0 hover:bg-[var(--sidebar-hover)] text-[var(--sidebar-text-desc)] hover:text-[var(--sidebar-text)] transition-all"
             title={isCollapsed ? 'Mở rộng sidebar' : 'Thu gọn sidebar'}
           >
             {isCollapsed ? (

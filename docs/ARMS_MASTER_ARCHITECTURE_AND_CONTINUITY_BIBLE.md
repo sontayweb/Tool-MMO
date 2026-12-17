@@ -89,8 +89,9 @@ python -m pytest apps/shopee-checker/tests/test_arms_sync_worker.py apps/shopee-
 
 ### Bước 3: Bản Đồ Dữ Liệu Thực Tế Hiện Tại (Snapshot Bàn Giao V4.0 — 20/20 Epics Completed · Blue-Green `arms_v2`)
 - **Database MongoDB Production Hiện Hành (`.env` Single Source of Truth)**: `mongodb://localhost:27017/arms_v2`
-  - Collection `accounts`: **53.123 bản ghi sạch (0/7 lỗi toàn vẹn)** (`SHOPEE: 35.550`, `TIKTOK: 17.073`, `MAIL: 486`, `FACEBOOK: 14`).
-  - Bảo toàn & kiểm chứng thực tế **100%** tài sản: **`980 LIVE`** (đã cộng thêm `+3` Shopee IVS mở khóa `vn.shp.ee/dlink` & `+49` TikTok LIVE qua oEmbed API), `4.371 IVS_PENDING`, **`1.323/1.323` OAuth2 `mail_oauth2` tokens `TOKEN_ACTIVE`** (0 hết hạn, đã xoay vòng token mới), `31.005` nick Shopee có Cookie.
+  - Collection `accounts`: **53.123 bản ghi sạch (0/7 lỗi toàn vẹn)** (`SHOPEE: 34.939`, `TIKTOK: 17.684`, `MAIL: 486`, `FACEBOOK: 14` — `20.252 AVAILABLE` sau kiểm toán phân loại 217 tệp nguồn).
+  - Bảo toàn & kiểm chứng thực tế **100%** tài sản: **`980 LIVE`** (`931` Shopee LIVE + `49` TikTok oEmbed LIVE), `4.371 IVS_PENDING`, **`1.323/1.323` OAuth2 `mail_oauth2` tokens `TOKEN_ACTIVE`** (0 hết hạn, đã xoay vòng token mới), `31.005` nick Shopee có Cookie.
+  - Tài liệu hướng dẫn vận hành chi tiết cho nhân sự: [`docs/ARMS_V4_OPERATOR_USER_GUIDE.md`](./ARMS_V4_OPERATOR_USER_GUIDE.md).
   - Collection `quarantine_junk_accounts` (`3.557` bản ghi rác/Proxy/ngày seeding) & `quarantine_merged_duplicates` (`5.568` bản ghi trùng đã hợp nhất đồng thuận).
   - Collection `raw_accounts` (`4.768` bản ghi Bronze), `auditlogs`, `teams` (`5`), `checker_sessions`, `worker_heartbeats`.
   - **Database Rollback Gốc**: `mongodb://localhost:27017/arms` (`62.248` bản ghi) được giữ nguyên vẹn 100% để rollback trong 10 giây.

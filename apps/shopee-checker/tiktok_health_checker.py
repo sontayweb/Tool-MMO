@@ -14,6 +14,7 @@ import datetime
 import json
 import re
 import sys
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any, Dict, Optional
@@ -148,11 +149,13 @@ class TikTokHealthCheckerService:
         db_name: Optional[str] = None,
         proxy_file: str = "",
         workers: int = 5,
+        delay: float = 0.15,
     ):
         cfg_uri, cfg_db = get_arms_mongo_config()
         self.mongo_uri = mongo_uri or cfg_uri
         self.db_name = db_name or cfg_db
         self.workers = max(1, workers)
+        self.delay = max(0.0, delay)
         self.client = pymongo.MongoClient(self.mongo_uri)
         self.db = self.client[self.db_name]
         self.proxy_mgr = ProxyManager(proxies_file=proxy_file) if proxy_file else None
@@ -178,6 +181,8 @@ class TikTokHealthCheckerService:
         logger.info(f"🎵 [TikTokChecker] DB={self.db_name} | Checking {len(accounts)} TikTok accounts (workers={self.workers}, dry_run={dry_run})")
 
         def check_one(acc: Dict[str, Any]):
+            if self.delay > 0:
+                time.sleep(self.delay)
             uname = acc.get("username") or acc.get("username_normalized") or ""
             proxy = self.proxy_mgr.get_proxy() if self.proxy_mgr else None
             res = check_tiktok_profile(uname, proxy=proxy)

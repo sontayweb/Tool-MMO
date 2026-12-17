@@ -199,7 +199,7 @@ export const PlatformDonut: React.FC<PlatformDonutProps> = ({
             <div className="w-7 h-7 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center">
               <Activity className="w-3.5 h-3.5 text-emerald-500 dark:text-emerald-400" />
             </div>
-            <span className="font-bold text-xs text-title">Sức Khỏe Cookie / Token</span>
+            <span className="font-bold text-xs text-title">Sức Khỏe Kiểm Định (Đã Check)</span>
           </div>
           <span className="text-[10px] font-mono text-emerald-500 dark:text-emerald-400 font-bold">Auto-Check</span>
         </div>
@@ -268,19 +268,25 @@ export const PlatformDonut: React.FC<PlatformDonutProps> = ({
         </div>
 
         {/* Legend */}
-        <div className="flex justify-around text-xs pt-1 border-t border-[var(--border-subtle)]">
+        <div className="flex flex-wrap justify-around gap-1.5 text-xs pt-1 border-t border-[var(--border-subtle)]">
           <div className="flex items-center gap-1 text-[11px]">
             <span className="w-2 h-2 rounded-full bg-emerald-500" />
             <span className="text-desc">Live: {(healthStats.live || 0).toLocaleString('vi-VN')}</span>
           </div>
           <div className="flex items-center gap-1 text-[11px]">
             <span className="w-2 h-2 rounded-full bg-amber-500" />
-            <span className="text-desc">Soft: {(healthStats.soft_dead || 0).toLocaleString('vi-VN')}</span>
+            <span className="text-desc">IVS/Soft: {(healthStats.soft_dead || 0).toLocaleString('vi-VN')}</span>
           </div>
           <div className="flex items-center gap-1 text-[11px]">
             <span className="w-2 h-2 rounded-full bg-rose-500" />
             <span className="text-desc">Dead: {(healthStats.dead || 0).toLocaleString('vi-VN')}</span>
           </div>
+          {(propHealth?.unknown ?? 0) > 0 && (
+            <div className="flex items-center gap-1 text-[11px]">
+              <span className="w-2 h-2 rounded-full bg-slate-500" />
+              <span className="text-desc">Chưa check: {(propHealth?.unknown || 0).toLocaleString('vi-VN')}</span>
+            </div>
+          )}
         </div>
       </div>
     </div>

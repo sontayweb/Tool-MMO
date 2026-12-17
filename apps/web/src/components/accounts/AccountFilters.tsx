@@ -7,6 +7,7 @@ export interface AccountFiltersState {
   search: string;
   platform: string;
   status: string;
+  health_status?: string;
   data_quality: string;
   machine_id: string;
   source_file: string;
@@ -65,10 +66,10 @@ export const AccountFilters: React.FC<AccountFiltersProps> = ({
 
   return (
     <div className="app-card rounded-2xl p-4 md:p-5 space-y-4 border border-[var(--border-subtle)] shadow-sm">
-      {/* 🌟 Header Row: Platform Tabs + Action Buttons */}
-      <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-3 pb-3 border-b border-[var(--border-subtle)]">
+      {/* 🌟 Header Row: Platform Tabs + Action Buttons (Responsive Wrap — Zero Clipping) */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5 pb-3 border-b border-[var(--border-subtle)]">
         {/* Subsystem Platform Tabs */}
-        <div className="flex items-center gap-1.5 overflow-x-auto max-w-full pb-1 lg:pb-0 scrollbar-none select-none">
+        <div className="flex flex-wrap items-center gap-1.5 select-none">
           <button
             type="button"
             onClick={() => handleSelectSubsystem('ALL')}
@@ -78,19 +79,7 @@ export const AccountFilters: React.FC<AccountFiltersProps> = ({
               }`}
           >
             <Layers className="w-3.5 h-3.5" />
-            <span>✨ TẤT CẢ KHO</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => handleSelectSubsystem('TIKTOK')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shrink-0 ${filters.platform === 'TIKTOK'
-              ? 'bg-gradient-to-r from-cyan-500 to-pink-500 text-slate-950 shadow-md shadow-pink-500/25 font-extrabold'
-              : 'bg-[var(--bg-input)] text-desc hover:text-cyan-400 hover:bg-cyan-500/5 border border-[var(--border-subtle)]'
-              }`}
-          >
-            <Music2 className="w-3.5 h-3.5 text-pink-400" />
-            <span>TIKTOK MMO</span>
+            <span>TẤT CẢ KHO</span>
           </button>
 
           <button
@@ -101,8 +90,20 @@ export const AccountFilters: React.FC<AccountFiltersProps> = ({
               : 'bg-[var(--bg-input)] text-desc hover:text-orange-400 hover:bg-orange-500/5 border border-[var(--border-subtle)]'
               }`}
           >
-            <ShoppingBag className="w-3.5 h-3.5 text-orange-400" />
+            <ShoppingBag className={`w-3.5 h-3.5 ${filters.platform === 'SHOPEE' ? 'text-slate-950' : 'text-orange-400'}`} />
             <span>SHOPEE</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleSelectSubsystem('TIKTOK')}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shrink-0 ${filters.platform === 'TIKTOK'
+              ? 'bg-gradient-to-r from-cyan-500 to-pink-500 text-slate-950 shadow-md shadow-pink-500/25 font-extrabold'
+              : 'bg-[var(--bg-input)] text-desc hover:text-cyan-400 hover:bg-cyan-500/5 border border-[var(--border-subtle)]'
+              }`}
+          >
+            <Music2 className={`w-3.5 h-3.5 ${filters.platform === 'TIKTOK' ? 'text-slate-950' : 'text-pink-400'}`} />
+            <span>TIKTOK MMO</span>
           </button>
 
           <button
@@ -113,7 +114,7 @@ export const AccountFilters: React.FC<AccountFiltersProps> = ({
               : 'bg-[var(--bg-input)] text-desc hover:text-blue-400 hover:bg-blue-500/5 border border-[var(--border-subtle)]'
               }`}
           >
-            <Globe className="w-3.5 h-3.5 text-blue-400" />
+            <Globe className={`w-3.5 h-3.5 ${filters.platform === 'FACEBOOK' ? 'text-white' : 'text-blue-400'}`} />
             <span>FACEBOOK</span>
           </button>
 
@@ -125,13 +126,13 @@ export const AccountFilters: React.FC<AccountFiltersProps> = ({
               : 'bg-[var(--bg-input)] text-desc hover:text-indigo-400 hover:bg-indigo-500/5 border border-[var(--border-subtle)]'
               }`}
           >
-            <Mail className="w-3.5 h-3.5 text-indigo-400" />
+            <Mail className={`w-3.5 h-3.5 ${filters.platform === 'MAIL' ? 'text-white' : 'text-indigo-400'}`} />
             <span>HÒM MAIL</span>
           </button>
         </div>
 
         {/* Action Buttons Group */}
-        <div className="flex items-center gap-2 shrink-0 self-end lg:self-center">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           {onOpenChecker && (
             <button
               onClick={onOpenChecker}
@@ -139,8 +140,8 @@ export const AccountFilters: React.FC<AccountFiltersProps> = ({
               className="px-3 py-1.5 rounded-xl text-xs font-bold bg-gradient-to-r from-orange-600 to-amber-600 hover:from-orange-500 hover:to-amber-500 text-white shadow-md shadow-orange-950/25 transition-all flex items-center gap-1.5 whitespace-nowrap"
               title="Mở bảng kiểm tra trực tiếp tài khoản Shopee"
             >
-              <Zap className="w-3.5 h-3.5 fill-amber-300 text-amber-300" />
-              <span>⚡ Kiểm Tra Shopee</span>
+              <Zap className="w-3.5 h-3.5 fill-amber-200 text-amber-200" />
+              <span>Kiểm Tra Shopee</span>
             </button>
           )}
 
@@ -152,7 +153,7 @@ export const AccountFilters: React.FC<AccountFiltersProps> = ({
               title="Thêm thủ công 1 tài khoản lẻ vào kho"
             >
               <UserPlus className="w-3.5 h-3.5" />
-              <span>+ Thêm Tài Khoản</span>
+              <span>Thêm Tài Khoản</span>
             </button>
           )}
 
@@ -200,10 +201,10 @@ export const AccountFilters: React.FC<AccountFiltersProps> = ({
         </div>
       </div>
 
-      {/* 🔍 Controls Grid: Search & Refinement Filters */}
+      {/* 🔍 Controls Grid: Search & Refinement Filters (Strict No-Overflow Grid) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-12 gap-2.5 items-center">
-        {/* Search input: Spans 4 columns on large displays */}
-        <div className="relative sm:col-span-2 md:col-span-3 lg:col-span-4">
+        {/* Search input: Spans 3 columns on large displays */}
+        <div className="relative sm:col-span-2 md:col-span-3 lg:col-span-3 min-w-0">
           <button
             type="button"
             onClick={() => onApplyFilters(filters)}
@@ -282,23 +283,23 @@ export const AccountFilters: React.FC<AccountFiltersProps> = ({
           />
         </div>
 
-        {/* Date range picker: 2 columns */}
-        <div className="lg:col-span-2 flex items-center justify-between gap-1 bg-[var(--bg-input)] rounded-xl px-2 py-1.5 border border-[var(--border-subtle)] text-xs text-desc">
+        {/* Date range picker: 3 columns with strict flex-1 min-w-0 so zero right-edge overflow */}
+        <div className="lg:col-span-3 flex items-center gap-1.5 bg-[var(--bg-input)] rounded-xl px-2.5 py-1.5 border border-[var(--border-subtle)] text-xs text-desc overflow-hidden min-w-0">
           <Calendar className="w-3.5 h-3.5 text-purple-400 shrink-0" />
           <input
             type="date"
             value={filters.date_from || ''}
             onChange={(e) => handleChange('date_from', e.target.value)}
             title="Từ ngày quét"
-            className="bg-transparent text-title text-[11px] outline-none cursor-pointer w-[92px]"
+            className="bg-transparent text-title text-[11px] outline-none cursor-pointer flex-1 min-w-0"
           />
-          <span className="text-desc">-</span>
+          <span className="text-desc shrink-0">-</span>
           <input
             type="date"
             value={filters.date_to || ''}
             onChange={(e) => handleChange('date_to', e.target.value)}
             title="Đến ngày quét"
-            className="bg-transparent text-title text-[11px] outline-none cursor-pointer w-[92px]"
+            className="bg-transparent text-title text-[11px] outline-none cursor-pointer flex-1 min-w-0"
           />
         </div>
       </div>
@@ -314,16 +315,48 @@ export const AccountFilters: React.FC<AccountFiltersProps> = ({
           <button
             type="button"
             onClick={() => {
-              const updated = { ...filters, status: 'AVAILABLE', data_quality: '' };
+              const updated = { ...filters, status: 'AVAILABLE', health_status: '', data_quality: '' };
               setFilters(updated);
               onApplyFilters(updated);
             }}
-            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all border ${filters.status === 'AVAILABLE' && !filters.data_quality
+            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all border ${filters.status === 'AVAILABLE' && !filters.data_quality && !filters.health_status
               ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40 font-bold'
               : 'bg-white/[0.02] text-desc hover:text-title border-[var(--border-subtle)]'
               }`}
           >
             🟢 Sẵn Sàng (AVAILABLE)
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              const nextHealth = filters.health_status === 'LIVE' ? '' : 'LIVE';
+              const updated = { ...filters, health_status: nextHealth };
+              setFilters(updated);
+              onApplyFilters(updated);
+            }}
+            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all border ${filters.health_status === 'LIVE'
+              ? 'bg-emerald-500/25 text-emerald-300 border-emerald-400/60 font-bold'
+              : 'bg-white/[0.02] text-desc hover:text-title border-[var(--border-subtle)]'
+              }`}
+          >
+            💚 Đang Sống (LIVE)
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              const nextHealth = filters.health_status === 'IVS_PENDING' ? '' : 'IVS_PENDING';
+              const updated = { ...filters, health_status: nextHealth };
+              setFilters(updated);
+              onApplyFilters(updated);
+            }}
+            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all border ${filters.health_status === 'IVS_PENDING'
+              ? 'bg-orange-500/25 text-orange-300 border-orange-400/60 font-bold'
+              : 'bg-white/[0.02] text-desc hover:text-title border-[var(--border-subtle)]'
+              }`}
+          >
+            🟠 Chờ Mở Khóa (IVS)
           </button>
 
           <button

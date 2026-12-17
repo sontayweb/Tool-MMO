@@ -21,6 +21,10 @@ describe('UsernameNormalizer', () => {
     expect(UsernameNormalizer.isValid('  ')).toBe(false);
     expect(UsernameNormalizer.isValid('validUser')).toBe(true);
     expect(UsernameNormalizer.isValid('\x00')).toBe(false);
+    // Reject non-account booleans, table headers, and API spec keywords
+    for (const junk of ['TRUE', 'FALSE', 'ProfileName', 'Shopee', 'Website', 'Logo', 'Hashtags', 'Unauthorized', 'BKT']) {
+      expect(UsernameNormalizer.isValid(junk)).toBe(false);
+    }
   });
 });
 

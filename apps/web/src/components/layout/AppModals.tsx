@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect } from 'react';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { InputDialog } from '../ui/InputDialog';
 import { AccountDetailModal } from '../accounts/AccountDetailModal';
@@ -44,7 +44,30 @@ export const AppModals: React.FC<AppModalsProps> = ({
   selectedUsernames,
   onDataChanged,
   showToast,
-}) => (
+}) => {
+  // Human UX: Pressing ESC immediately closes whichever top-most modal is open
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (confirmDialog?.isOpen) return onCloseConfirm();
+      if (inputDialog?.isOpen) return onCloseInput();
+      if (selectedAccountDetail) return onCloseAccountDetail();
+      if (isSmartExportOpen) return onCloseSmartExport();
+      if (isAddAccountOpen) return onCloseAddAccount();
+      if (isLiveCheckerOpen) return onCloseLiveChecker();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    confirmDialog?.isOpen,
+    inputDialog?.isOpen,
+    selectedAccountDetail,
+    isSmartExportOpen,
+    isAddAccountOpen,
+    isLiveCheckerOpen,
+  ]);
+
+  return (
   <>
     <ConfirmDialog {...confirmDialog} onClose={onCloseConfirm} />
     <InputDialog {...inputDialog} onClose={onCloseInput} />
@@ -80,4 +103,5 @@ export const AppModals: React.FC<AppModalsProps> = ({
       showToast={showToast}
     />
   </>
-);
+  );
+};

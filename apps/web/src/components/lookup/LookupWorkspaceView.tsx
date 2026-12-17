@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Search, RefreshCw } from 'lucide-react';
+import { Search, RefreshCw, Copy } from 'lucide-react';
 import { api } from '../../lib/api';
 
 interface LookupWorkspaceViewProps {
@@ -90,11 +90,36 @@ export const LookupWorkspaceView: React.FC<LookupWorkspaceViewProps> = ({
                   )}
                 </div>
                 {r.found && (
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 shrink-0">
+                    {r.health_status && r.health_status !== 'UNKNOWN' && (
+                      <span
+                        className={`text-[10px] px-2 py-0.5 rounded font-bold ${
+                          r.health_status === 'LIVE'
+                            ? 'bg-emerald-500/20 text-emerald-400'
+                            : r.health_status === 'IVS_PENDING'
+                            ? 'bg-orange-500/20 text-orange-400'
+                            : 'bg-rose-500/20 text-rose-400'
+                        }`}
+                      >
+                        {r.health_status}
+                      </span>
+                    )}
                     <span className="text-[10px] px-2 py-0.5 rounded font-bold bg-purple-500/20 text-purple-300">
                       {r.status}
                     </span>
-                    <button onClick={() => onViewDetail(r)} className="text-xs text-purple-400 hover:underline">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard.writeText(`${r.username}|${r.password || ''}`);
+                        showToast(`Đã sao chép ${r.username}|*** vào bộ nhớ tạm!`, 'success');
+                      }}
+                      className="px-2 py-1 rounded-lg bg-[var(--bg-input)] hover:bg-emerald-500/15 text-[11px] font-semibold text-emerald-400 border border-[var(--border-subtle)] flex items-center gap-1 transition-colors"
+                      title="Sao chép nhanh định dạng user|pass"
+                    >
+                      <Copy className="w-3 h-3" />
+                      <span>Copy</span>
+                    </button>
+                    <button onClick={() => onViewDetail(r)} className="text-xs font-semibold text-purple-400 hover:underline">
                       Chi tiết
                     </button>
                   </div>

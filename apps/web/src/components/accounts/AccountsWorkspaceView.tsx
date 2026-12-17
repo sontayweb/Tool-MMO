@@ -10,6 +10,7 @@ export const DEFAULT_ACCOUNT_FILTERS: AccountFiltersState = {
   search: '',
   platform: 'ALL',
   status: 'ALL',
+  health_status: '',
   data_quality: '',
   machine_id: '',
   source_file: '',
@@ -64,6 +65,7 @@ export const AccountsWorkspaceView: React.FC<AccountsWorkspaceViewProps> = ({
         limit: currentFilters.limit,
         platform: currentFilters.platform === 'ALL' ? undefined : currentFilters.platform,
         status: currentFilters.status === 'ALL' ? undefined : currentFilters.status,
+        health_status: currentFilters.health_status || undefined,
         machine_id: currentFilters.machine_id ? currentFilters.machine_id.trim() : undefined,
         source_file: currentFilters.source_file ? currentFilters.source_file.trim() : undefined,
         managed_by: currentFilters.managed_by ? currentFilters.managed_by.trim() : undefined,
@@ -265,6 +267,7 @@ export const AccountsWorkspaceView: React.FC<AccountsWorkspaceViewProps> = ({
       await api.exportAccountsExcel({
         platform: filters.platform === 'ALL' ? undefined : filters.platform,
         status: filters.status === 'ALL' ? undefined : filters.status,
+        health_status: filters.health_status || undefined,
         machine_id: filters.machine_id ? filters.machine_id.trim() : undefined,
         source_file: filters.source_file ? filters.source_file.trim() : undefined,
         managed_by: filters.managed_by ? filters.managed_by.trim() : undefined,

@@ -396,7 +396,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
           <div className="grid grid-cols-2 gap-2.5">
             <button
               onClick={() => onNavigateTab('accounts')}
-              className="p-3 rounded-xl bg-purple-500/10 hover:bg-purple-500/20 border border-purple-500/20 text-purple-300 text-xs font-bold transition-all flex flex-col items-center justify-center gap-1.5"
+              className="p-3 rounded-xl bg-purple-500/10 hover:bg-purple-500/20 border border-purple-500/25 text-purple-600 dark:text-purple-300 text-xs font-bold transition-all flex flex-col items-center justify-center gap-1.5"
             >
               <Database className="w-5 h-5" />
               <span>Kho Tài Khoản</span>
@@ -404,7 +404,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
 
             <button
               onClick={() => onNavigateTab('import')}
-              className="p-3 rounded-xl bg-indigo-500/10 hover:bg-indigo-500/20 border border-indigo-500/20 text-indigo-300 text-xs font-bold transition-all flex flex-col items-center justify-center gap-1.5"
+              className="p-3 rounded-xl bg-indigo-500/10 hover:bg-indigo-500/20 border border-indigo-500/25 text-indigo-600 dark:text-indigo-300 text-xs font-bold transition-all flex flex-col items-center justify-center gap-1.5"
             >
               <Upload className="w-5 h-5" />
               <span>Nhập File Offline</span>
@@ -412,7 +412,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
 
             <button
               onClick={() => onNavigateTab('ingress')}
-              className="p-3 rounded-xl bg-blue-500/10 hover:bg-blue-500/20 border border-blue-500/20 text-blue-300 text-xs font-bold transition-all flex flex-col items-center justify-center gap-1.5"
+              className="p-3 rounded-xl bg-blue-500/10 hover:bg-blue-500/20 border border-blue-500/25 text-blue-600 dark:text-blue-300 text-xs font-bold transition-all flex flex-col items-center justify-center gap-1.5"
             >
               <Download className="w-5 h-5" />
               <span>Kéo Google Drive</span>
@@ -420,7 +420,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
 
             <button
               onClick={() => onNavigateTab('backups')}
-              className="p-3 rounded-xl bg-teal-500/10 hover:bg-teal-500/20 border border-teal-500/20 text-teal-300 text-xs font-bold transition-all flex flex-col items-center justify-center gap-1.5"
+              className="p-3 rounded-xl bg-teal-500/10 hover:bg-teal-500/20 border border-teal-500/25 text-teal-600 dark:text-teal-300 text-xs font-bold transition-all flex flex-col items-center justify-center gap-1.5"
             >
               <Archive className="w-5 h-5" />
               <span>Sao Lưu DB</span>

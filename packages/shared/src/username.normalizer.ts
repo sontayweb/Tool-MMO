@@ -39,7 +39,9 @@ export class UsernameNormalizer {
     'ghi chu', 'ghi chú', 'note', 'stt/user', 'stt/ten', 'ngay', 'ngày', 'date',
     'phone', 'sdt', 'sđt', 'so dien thoai', 'thong tin acc', 'thông tin acc',
     'ten nguoi nhan', 'tên người nhận', 'n/a', 'none', 'null', 'undefined',
-    'proxy', 'ip', 'order', 'don hang', 'đơn hàng', 'ma don', 'mã đơn', 'nick', 'acc'
+    'proxy', 'ip', 'order', 'don hang', 'đơn hàng', 'ma don', 'mã đơn', 'nick', 'acc',
+    'true', 'false', 'profilename', 'shopee', 'tiktok', 'facebook', 'website', 'logo',
+    'hashtags', 'signout', 'unauthorized', 'invalidrequest', 'restaurantdetail', 'bkt'
   ]);
 
   static isValid(username: string, platform?: string): boolean {
